@@ -1,6 +1,6 @@
 # Equall
 
-> **Open-source accessibility scoring for dev teams.**
+> **Open-source accessibility checks for CI and coding agents**
 
 Equall aggregates `axe-core`, `eslint-plugin-jsx-a11y`, `text-readability`, and more into a single WCAG score and a per-criterion verdict.
 
