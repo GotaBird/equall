@@ -19,7 +19,7 @@ const program = new Command()
 
 program
   .name('equall')
-  .description('Open-source accessibility checks for CI and coding agents')
+  .description('WCAG accessibility scanner for HTML, JSX, TSX, Vue, Svelte & Astro files')
   .version(ENGINE_VERSION)
 
 program

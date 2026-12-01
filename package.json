@@ -1,7 +1,7 @@
 {
   "name": "equall-cli",
   "version": "0.4.0",
-  "description": "Open-source accessibility checks for CI and coding agents",
+  "description": "Open-source accessibility scoring CLI — aggregates axe-core, eslint-plugin-jsx-a11y, and more into a unified score.",
   "keywords": [
     "accessibility",
     "a11y",
