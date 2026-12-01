@@ -7,11 +7,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-### Changed
-
-- **`equall --help` and the package description now read "Open-source accessibility checks
-  for CI and coding agents".** Commands, flags and output are unchanged.
-
 ## [0.4.0] - 2026-11-15
 
 The score now measures WCAG failures only (`score_model` 3). Scores from 0.3.x and 0.4.0 are
