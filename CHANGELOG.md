@@ -9,12 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
-- **`console.error` is left as the host set it, including when scans overlap.** While axe
-  analyses a document, the engine filters jsdom's "not implemented" messages out of
-  `console.error`. That filter could stay installed after a scan: when jsdom failed to build
-  a document, or when two scans ran at the same time in one process. It is now installed
-  once while any document is being analysed and removed when the last one ends. If the host
-  replaced `console.error` during a scan, the host's replacement is kept.
+- **`console.error` is restored after every scan**, including when scans overlap or jsdom
+  fails to build a document. A replacement the host installs during a scan is kept.
 
 ## [0.4.0] - 2026-11-15
 
