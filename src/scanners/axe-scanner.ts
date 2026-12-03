@@ -19,6 +19,40 @@ let axeScript: Script | undefined
 
 const axe = (axeModule as any).default ?? axeModule
 
+// --- console.error filter ------------------------------------------------------------------
+// jsdom reports browser APIs it does not implement (canvas, etc.) as errors; they say nothing
+// about the scanned file, so they are dropped while a document is being analysed. The filter
+// is process-wide state: it is installed when the first document starts and removed when the
+// last one ends, so overlapping scans share one filter and the host gets its own function
+// back. If the host replaced console.error meanwhile, its replacement is left in place.
+let consoleFilterUsers = 0
+let hostConsoleError: typeof console.error | undefined
+let consoleFilter: typeof console.error | undefined
+
+function acquireConsoleFilter(): void {
+  if (consoleFilterUsers++ > 0) return
+  const host = console.error
+  hostConsoleError = host
+  consoleFilter = (...args: unknown[]) => {
+    const msg = String(args[0] ?? '')
+    if (msg.includes('Not implemented') || msg.includes('HTMLCanvasElement')) return
+    host.apply(console, args)
+  }
+  console.error = consoleFilter
+}
+
+function releaseConsoleFilter(): void {
+  if (--consoleFilterUsers > 0) return
+  if (console.error === consoleFilter && hostConsoleError) console.error = hostConsoleError
+  consoleFilter = undefined
+  hostConsoleError = undefined
+}
+
+// For tests: how many documents currently hold the filter.
+export function activeConsoleFilterUsers(): number {
+  return consoleFilterUsers
+}
+
 // --- Review-only findings on component source -------------------------------------------
 // On jsx/tsx/vue/svelte/astro, axe runs on markup RECONSTRUCTED from source, not on a
 // rendered DOM. Measured on a labelled corpus and on real repositories, most of its findings
@@ -216,24 +250,18 @@ export class AxeScanner implements ScannerAdapter {
     // Wrap fragment in a basic HTML document if needed
     const fullHtml = wrapFragment(html)
 
-    // Suppress JSDOM "not implemented" errors (canvas, etc.)
-    const originalConsoleError = console.error
-    console.error = (...args: any[]) => {
-      const msg = String(args[0] ?? '')
-      if (msg.includes('Not implemented') || msg.includes('HTMLCanvasElement')) return
-      originalConsoleError(...args)
-    }
-
-    const dom = new JSDOM(fullHtml, {
-      runScripts: 'outside-only',
-      pretendToBeVisual: true,
-      virtualConsole: new VirtualConsole(),
-      // Plain .html is parsed as written: keep the parser's node locations so findings can
-      // point at their source line (see locateFinding).
-      includeNodeLocations: !componentSource,
-    })
-
+    acquireConsoleFilter()
+    // Built inside the try, so the filter is released even when jsdom cannot build the page.
+    let opened: JSDOM | undefined
     try {
+      const dom = opened = new JSDOM(fullHtml, {
+        runScripts: 'outside-only',
+        pretendToBeVisual: true,
+        virtualConsole: new VirtualConsole(),
+        // Plain .html is parsed as written: keep the parser's node locations so findings can
+        // point at their source line (see locateFinding).
+        includeNodeLocations: !componentSource,
+      })
       const document = dom.window.document
 
       // Component source: note the elements the static markup cannot fully see, then remove
@@ -262,8 +290,10 @@ export class AxeScanner implements ScannerAdapter {
       // (autocomplete-valid), so sharing it made axe throw on any JSX with autoComplete= and
       // left jsx-a11y reading a torn-down window. Whether the two shared one instance depended
       // on how the engine was loaded (from source they did; the bundled build ships two
-      // copies), so tests and the published CLI disagreed. One axe per document removes the
-      // shared state in every build, and makes concurrent scans in one process safe.
+      // copies), so tests and the published CLI disagreed. One axe per document removes axe's
+      // shared state in every build, so concurrent scans in one process do not share an axe
+      // instance (the only other process-wide state, console.error, is handled by
+      // acquireConsoleFilter).
       // Injected through jsdom's VM context (its documented way to run code in the window),
       // from one script compiled once, rather than by evaluating the source string.
       axeScript ??= new Script(axe.source, { filename: 'axe-core.js' })
@@ -346,8 +376,8 @@ export class AxeScanner implements ScannerAdapter {
 
       return issues
     } finally {
-      dom.window.close()
-      console.error = originalConsoleError
+      opened?.window.close()
+      releaseConsoleFilter()
     }
   }
 }

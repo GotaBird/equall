@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- **`console.error` is restored after every scan**, including when scans overlap or jsdom
+  fails to build a document. A replacement the host installs during a scan is kept.
+
 ## [0.4.0] - 2026-11-15
 
 The score now measures WCAG failures only (`score_model` 3). Scores from 0.3.x and 0.4.0 are
