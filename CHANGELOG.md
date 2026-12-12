@@ -9,27 +9,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
-- **Findings silenced by a lint comment are reported as ignored, with the comment's reason.**
-  An `eslint-disable*` directive in the scanned code used to make the jsx-a11y finding it
-  covers disappear, as if it had been fixed. The finding now stays in the report with
-  `ignored: true`, `ignore_source: "lint-directive"` and, when the directive gives one after
-  `--`, its justification in `ignore_reason` (plain text, on one line, at most 500
-  characters). Next-line, same-line, block and file-level directives are covered, in JSX, TSX
-  and Astro. Like an `equall-ignore`'d issue, it is not counted: the score is the same as
-  before for the same code. `--show-ignored` prints the reason under each one.
-- **An inline rule configuration that turns a jsx-a11y rule off is reported the same way.**
-  A comment such as `/* eslint jsx-a11y/alt-text: "off" */` used to stop the rule without a
-  trace. The findings it hides are reported as ignored with `ignore_source: "lint-config"`
-  (no reason: the comment has none).
-- **`ignore_source` on every ignored issue**: `equall-ignore`, `lint-directive` or
-  `lint-config`. A lint source is a fact of the code: when the comment goes, the finding
-  comes back counted. `summary.ignored_by_source` counts ignored issues per source.
-- **The diff scan lists what a change silenced.** `new_ignored` (with
-  `summary.new_ignored_count`) holds the ignored findings the change added, either a comment
-  added on an existing finding or a violation added together with its comment. They never
-  fail `--fail-on`; in CI each one gets a notice with its reason, and the job summary a row.
-  A lint comment silences the linter only: when axe-core finds the same defect, its finding
-  stays counted, in a full scan and in the diff, where it can fail the check.
+- **Findings silenced by `eslint-disable*` are reported as ignored**, with `ignore_source:
+  "lint-directive"` and the text after `--` in `ignore_reason` (plain text, one line, 500
+  characters at most). Not counted in the score. `--show-ignored` prints the reason.
+- **Findings hidden by an inline rule configuration** (`/* eslint jsx-a11y/alt-text: "off" */`)
+  are reported as ignored with `ignore_source: "lint-config"`, without a reason.
+- **`ignore_source` on every ignored issue** (`equall-ignore`, `lint-directive`, `lint-config`)
+  and **`summary.ignored_by_source`**.
+- **`new_ignored` and `summary.new_ignored_count` in the diff scan**: ignored findings the
+  change added. They never fail `--fail-on`; CI shows each as a notice.
+- **A lint comment silences the linter only**: the axe-core finding of the same defect stays
+  counted, and can fail `--fail-on`.
 
 ### Changed
 
@@ -37,6 +27,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   counted `equall-ignore` comments only; it now also counts findings silenced by lint
   comments, so it can grow on code that has them. `summary.ignored_by_source` gives the
   split. The terminal summary line names the source (`via lint comments`, or both counts).
+
+**Before upgrading**, a consumer that tracks issues by fingerprint must map a reappearing
+finding with `ignored: true` to ignored, not reopened, and return a lint-ignored finding to
+counted when its comment goes.
 
 ### Fixed
 
