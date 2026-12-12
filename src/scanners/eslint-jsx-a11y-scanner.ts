@@ -3,6 +3,8 @@ import jsxA11yModule from 'eslint-plugin-jsx-a11y'
 import * as tsParser from '@typescript-eslint/parser'
 import * as astroParserModule from 'astro-eslint-parser'
 import { createRequire } from 'node:module'
+import { fingerprint } from '../utils/fingerprint.js'
+import { sanitizeIgnoreReason } from '../utils/ignore-reason.js'
 import type {
   ScannerAdapter,
   ScanContext,
@@ -126,6 +128,81 @@ function extractTokenContext(content: string, msg: Linter.LintMessage): string |
 }
 
 
+// An inline configuration comment naming a jsx-a11y rule: `/* eslint jsx-a11y/<rule>: … */`,
+// anywhere before the comment closes (other rules' options may contain a `*`).
+// (`eslint-disable*` does not match: the word must be followed by whitespace.)
+const INLINE_RULE_CONFIG = /\/\*\s*eslint\s(?:(?!\*\/)[\s\S])*?jsx-a11y\//
+
+// Turn one ESLint message into issues (one per WCAG level it maps to). Non-jsx-a11y messages
+// yield none. `suppression` marks the issues ignored; it never changes their identity: a
+// silenced finding has the fingerprint it would have without the comment.
+function toIssues(
+  msg: Linter.LintMessage | Linter.SuppressedLintMessage,
+  relativePath: string,
+  content: string | undefined,
+  suppression?: Pick<EquallIssue, 'ignored' | 'ignore_source' | 'ignore_reason'>,
+): EquallIssue[] {
+  const ruleId = msg.ruleId
+  if (!ruleId || !ruleId.startsWith('jsx-a11y/')) return []
+
+  const wcagMapping = RULE_WCAG_MAP[ruleId]
+  const criteria = wcagMapping?.criteria ?? []
+  const pour = wcagMapping?.pour ?? null
+
+  // Capture the offending source token so the issue gets a stable identity.
+  // We use line/column only to *locate* the token at scan time —
+  // the fingerprint hashes the token text, not its position, so a reformat
+  // that moves the line keeps the identity stable.
+  const tokenContext = content != null ? extractTokenContext(content, msg) : null
+
+  // Split criteria by WCAG level so each issue has a single level
+  const aCriteria = criteria.filter(c => !AA_CRITERIA.has(c))
+  const aaCriteria = criteria.filter(c => AA_CRITERIA.has(c))
+  const groups: { criteria: string[]; level: WcagLevel | null }[] = []
+  if (aCriteria.length > 0) groups.push({ criteria: aCriteria, level: 'A' })
+  if (aaCriteria.length > 0) groups.push({ criteria: aaCriteria, level: 'AA' })
+  // Best-practice rule (no criteria): no WCAG level, as for axe best practices.
+  if (groups.length === 0) groups.push({ criteria, level: null })
+
+  return groups.map((group) => ({
+    scanner: 'eslint-jsx-a11y',
+    scanner_rule_id: ruleId,
+    wcag_criteria: group.criteria,
+    wcag_level: group.level,
+    pour,
+    file_path: relativePath,
+    line: msg.line ?? null,
+    column: msg.column ?? null,
+    html_snippet: tokenContext,
+    severity: wcagMapping?.severity ?? mapSeverity(msg.severity),
+    message: `${msg.message} (${ruleId})`,
+    help_url: wcagMapping?.helpUrl ?? `https://github.com/jsx-eslint/eslint-plugin-jsx-a11y/blob/main/docs/rules/${ruleId.replace('jsx-a11y/', '')}.md`,
+    suggestion: wcagMapping?.suggestion ?? (msg.fix ? 'Auto-fixable' : null),
+    ...suppression,
+  }))
+}
+
+// The findings of the inline-config-off pass that the normal pass neither reported nor
+// suppressed. Matched occurrence by occurrence on identity (the fingerprint), so N copies of
+// a finding in the normal pass absorb N in the strict pass and only the extras are silenced.
+// The strict pass also turns eslint-disable directives off, which is why the suppressed
+// findings of the normal pass are part of what it is matched against.
+function silencedByConfig(strictIssues: EquallIssue[], normalIssues: EquallIssue[]): EquallIssue[] {
+  const remaining = new Map<string, number>()
+  for (const issue of normalIssues) {
+    const fp = fingerprint(issue)
+    remaining.set(fp, (remaining.get(fp) ?? 0) + 1)
+  }
+  const silenced: EquallIssue[] = []
+  for (const issue of strictIssues) {
+    const fp = fingerprint(issue)
+    const left = remaining.get(fp) ?? 0
+    if (left > 0) remaining.set(fp, left - 1)
+    else silenced.push(issue)
+  }
+  return silenced
+}
+
 export class EslintJsxA11yScanner implements ScannerAdapter {
   name = 'eslint-jsx-a11y'
   version = ''
@@ -169,43 +246,45 @@ export class EslintJsxA11yScanner implements ScannerAdapter {
       Object.keys(RULE_WCAG_MAP).map((rule) => [rule, ['error', ...(RULE_OPTIONS[rule] ?? [])]])
     ) as Linter.RulesRecord
 
-    // Build flat config with jsx-a11y recommended rules
-    const eslint = new ESLint({
-      overrideConfigFile: true,
-      overrideConfig: [
-        {
-          files: ['**/*.{jsx,tsx,js,ts}'],
-          plugins: {
-            'jsx-a11y': jsxA11y,
+    // Build flat config with jsx-a11y recommended rules. Inline configuration stays allowed
+    // (ESLint's default), so `eslint-disable*` directives in the scanned code apply. What they
+    // silence is not dropped: ESLint returns it on `suppressedMessages`, and it is reported as
+    // ignored with the directive's justification (see toIssues).
+    const overrideConfig: Linter.Config[] = [
+      {
+        files: ['**/*.{jsx,tsx,js,ts}'],
+        plugins: {
+          'jsx-a11y': jsxA11y,
+        },
+        rules: a11yRules,
+        languageOptions: {
+          parser: tsParser.default ?? tsParser,
+          parserOptions: {
+            ecmaFeatures: { jsx: true },
           },
-          rules: a11yRules,
-          languageOptions: {
+        },
+      },
+      {
+        // .astro: astro-eslint-parser exposes the template as JSX-compatible nodes,
+        // so the same jsx-a11y/* rule IDs fire and RULE_WCAG_MAP maps them unchanged.
+        files: ['**/*.astro'],
+        plugins: {
+          'jsx-a11y': jsxA11y,
+        },
+        rules: a11yRules,
+        languageOptions: {
+          parser: astroParser,
+          parserOptions: {
             parser: tsParser.default ?? tsParser,
-            parserOptions: {
-              ecmaFeatures: { jsx: true },
-            },
+            extraFileExtensions: ['.astro'],
+            ecmaFeatures: { jsx: true },
           },
         },
-        {
-          // .astro: astro-eslint-parser exposes the template as JSX-compatible nodes,
-          // so the same jsx-a11y/* rule IDs fire and RULE_WCAG_MAP maps them unchanged.
-          files: ['**/*.astro'],
-          plugins: {
-            'jsx-a11y': jsxA11y,
-          },
-          rules: a11yRules,
-          languageOptions: {
-            parser: astroParser,
-            parserOptions: {
-              parser: tsParser.default ?? tsParser,
-              extraFileExtensions: ['.astro'],
-              ecmaFeatures: { jsx: true },
-            },
-          },
-        },
-      ],
-      cwd: context.root_path,
-    })
+      },
+    ]
+    // The repository's own eslint.config.* is never read (overrideConfigFile: true), so the
+    // scanned code can only change what runs through inline comments.
+    const eslint = new ESLint({ overrideConfigFile: true, overrideConfig, cwd: context.root_path })
 
     const allIssues: EquallIssue[] = []
 
@@ -227,8 +306,9 @@ export class EslintJsxA11yScanner implements ScannerAdapter {
         results = await eslint.lintFiles(eligibleFiles.map((f) => f.absolute_path))
       }
 
+      const fileByPath = new Map(eligibleFiles.map((f) => [f.absolute_path, f]))
       for (const result of results) {
-        const fileEntry = eligibleFiles.find((f) => f.absolute_path === result.filePath)
+        const fileEntry = fileByPath.get(result.filePath)
         const relativePath = fileEntry?.path ?? result.filePath
 
         for (const msg of result.messages) {
@@ -239,44 +319,47 @@ export class EslintJsxA11yScanner implements ScannerAdapter {
             context.diagnostics?.push(`[eslint-jsx-a11y] ${relativePath} could not be parsed and was not checked by the JSX rules: ${msg.message.slice(0, 100)}`)
             continue
           }
-          if (!msg.ruleId || !msg.ruleId.startsWith('jsx-a11y/')) continue
+          allIssues.push(...toIssues(msg, relativePath, fileEntry?.content))
+        }
 
-          const wcagMapping = RULE_WCAG_MAP[msg.ruleId]
-          const criteria = wcagMapping?.criteria ?? []
-          const pour = wcagMapping?.pour ?? null
+        // Findings an eslint-disable directive silenced: reported, ignored, with the reason.
+        for (const msg of result.suppressedMessages ?? []) {
+          const reason = sanitizeIgnoreReason(msg.suppressions?.[0]?.justification)
+          allIssues.push(...toIssues(msg, relativePath, fileEntry?.content, {
+            ignored: true,
+            ignore_source: 'lint-directive',
+            ...(reason ? { ignore_reason: reason } : {}),
+          }))
+        }
+      }
 
-          // Capture the offending source token so the issue gets a stable identity.
-          // We use line/column only to *locate* the token at scan time —
-          // the fingerprint hashes the token text, not its position, so a reformat
-          // that moves the line keeps the identity stable.
-          const tokenContext = fileEntry ? extractTokenContext(fileEntry.content, msg) : null
-
-          // Split criteria by WCAG level so each issue has a single level
-          const aCriteria = criteria.filter(c => !AA_CRITERIA.has(c))
-          const aaCriteria = criteria.filter(c => AA_CRITERIA.has(c))
-          const groups: { criteria: string[]; level: WcagLevel | null }[] = []
-          if (aCriteria.length > 0) groups.push({ criteria: aCriteria, level: 'A' })
-          if (aaCriteria.length > 0) groups.push({ criteria: aaCriteria, level: 'AA' })
-          // Best-practice rule (no criteria): no WCAG level, as for axe best practices.
-          if (groups.length === 0) groups.push({ criteria, level: null })
-
-          for (const group of groups) {
-            allIssues.push({
-              scanner: 'eslint-jsx-a11y',
-              scanner_rule_id: msg.ruleId,
-              wcag_criteria: group.criteria,
-              wcag_level: group.level,
-              pour,
-              file_path: relativePath,
-              line: msg.line ?? null,
-              column: msg.column ?? null,
-              html_snippet: tokenContext,
-              severity: wcagMapping?.severity ?? mapSeverity(msg.severity),
-              message: `${msg.message} (${msg.ruleId})`,
-              help_url: wcagMapping?.helpUrl ?? `https://github.com/jsx-eslint/eslint-plugin-jsx-a11y/blob/main/docs/rules/${msg.ruleId.replace('jsx-a11y/', '')}.md`,
-              suggestion: wcagMapping?.suggestion ?? (msg.fix ? 'Auto-fixable' : null),
-            })
+      // An inline rule configuration (`/* eslint jsx-a11y/alt-text: "off" */`) stops the rule
+      // from running, so what it silences is neither reported nor suppressed. Lint the files
+      // that carry one a second time with inline configuration off; the findings that pass
+      // adds are the silenced ones.
+      const configured = eligibleFiles.filter((f) => INLINE_RULE_CONFIG.test(f.content))
+      if (configured.length > 0) {
+        const strict = new ESLint({
+          overrideConfigFile: true,
+          overrideConfig: [...overrideConfig, { linterOptions: { noInlineConfig: true } }],
+          cwd: context.root_path,
+        })
+        for (const file of configured) {
+          // The second pass is an addition: if it fails, keep the first pass's findings and say
+          // what could not be checked, never fail the whole scanner.
+          let strictResult: ESLint.LintResult | undefined
+          try {
+            [strictResult] = await strict.lintText(file.content, { filePath: file.absolute_path, warnIgnored: false })
+          } catch (error) {
+            const errMsg = error instanceof Error ? error.message : String(error)
+            context.diagnostics?.push(`[eslint-jsx-a11y] ${file.path}: findings turned off by an inline lint configuration comment could not be listed: ${errMsg.slice(0, 100)}`)
+            continue
           }
+          if (!strictResult) continue
+          const strictIssues = strictResult.messages
+            .filter((m) => !m.fatal)
+            .flatMap((m) => toIssues(m, file.path, file.content, { ignored: true, ignore_source: 'lint-config' }))
+          allIssues.push(...silencedByConfig(strictIssues, allIssues.filter((i) => i.file_path === file.path)))
         }
       }
     } catch (error) {

@@ -1,6 +1,7 @@
 import type { ScanResult, EquallIssue, Severity, WcagLevel, WcagStandard, ConformanceVerdict } from '../types.js'
 import { getCriteriaForStandardLevel, getCriterion } from '../wcag-catalog.js'
 import { isBeyondTarget } from '../scoring/score.js'
+import { sanitizeIgnoreReason } from '../utils/ignore-reason.js'
 import { BOLD, GRAY, RESET, RED, YELLOW, GREEN, CYAN, WHITE, BG_RED, BG_YELLOW, BG_GREEN, setColorEnabled } from './color.js'
 
 // WCAG version label for the selected standard. The Level-A partition set/total
@@ -277,7 +278,7 @@ function printSummary(result: ScanResult, parts: ReportIssues, options: PrintOpt
     console.log(`  ${GRAY}${n} ${plural(n, 'finding')} not counted — static analysis can't confirm ${plural(n, 'it', 'them')} · ${hint}${RESET}`)
   }
   if (summary.ignored_count > 0) {
-    console.log(`  ${GRAY}${summary.ignored_count} ${plural(summary.ignored_count, 'issue')} ignored via equall-ignore${RESET}`)
+    console.log(`  ${GRAY}${summary.ignored_count} ${plural(summary.ignored_count, 'issue')} ignored ${ignoredBreakdown(summary)}${RESET}`)
   }
 
   console.log()
@@ -497,6 +498,31 @@ function printConfidenceFlags(result: ScanResult): void {
   console.log()
 }
 
+// What silenced the ignored issues, for the summary line: one source named alone, or the split
+// when both kinds are present. A summary without the per-source counts (older JSON) reads as
+// equall-ignore, the only source before them.
+export function ignoredBreakdown(summary: ScanResult['summary']): string {
+  const bySource = summary.ignored_by_source ?? { 'equall-ignore': summary.ignored_count }
+  const equall = bySource['equall-ignore'] ?? 0
+  const lint = (bySource['lint-directive'] ?? 0) + (bySource['lint-config'] ?? 0)
+  if (equall > 0 && lint > 0) return `(${equall} by equall-ignore, ${lint} by lint comments)`
+  return lint > 0 ? 'via lint comments' : 'via equall-ignore'
+}
+
+// Why an ignored issue is not counted, for --show-ignored. The reason comes from the scanned
+// code: the engine already reduced it to plain text, and it is stripped again here because
+// this prints raw strings to a terminal.
+export function ignoredWhy(issue: EquallIssue): string {
+  switch (issue.ignore_source) {
+    case 'lint-directive':
+      return `lint comment: ${sanitizeIgnoreReason(issue.ignore_reason) ?? 'no reason given'}`
+    case 'lint-config':
+      return 'turned off by an inline lint configuration comment'
+    default:
+      return 'equall-ignore'
+  }
+}
+
 // Ignored issues (--show-ignored)
 function printIgnored(ignored: EquallIssue[]): void {
   if (ignored.length === 0) return
@@ -504,6 +530,7 @@ function printIgnored(ignored: EquallIssue[]): void {
   for (const issue of ignored) {
     const location = issue.line ? `:${issue.line}` : ''
     console.log(`  ${GRAY}⊘${RESET} ${GRAY}${issue.file_path}${location}${RESET}  ${issue.scanner_rule_id}`)
+    console.log(`      ${GRAY}${ignoredWhy(issue)}${RESET}`)
   }
   console.log()
 }

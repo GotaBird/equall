@@ -456,6 +456,7 @@ exports[`terminal report snapshot > renders byte-identically: everything + wcag2
 
   [1mIgnored[0m
   [90m⊘[0m [90msrc/ignored.tsx:3[0m  link-in-text-block
+      [90mequall-ignore[0m
 
   [1mNeeds manual review[0m [90m— 25 criteria automation can't verify[0m
   [90m1.2.1[0m  Audio-only and Video-only (Prerecorded) [90m— Perceivable[0m
@@ -624,6 +625,7 @@ exports[`terminal report snapshot > renders byte-identically: show-ignored 1`] =
 
   [1mIgnored[0m
   [90m⊘[0m [90msrc/ignored.tsx:3[0m  link-in-text-block
+      [90mequall-ignore[0m
 
   [90mCompleted in 1.2s[0m
 

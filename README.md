@@ -84,7 +84,10 @@ never blocking. In a pull request on GitHub Actions, GitLab CI or Azure Pipeline
 with no value reads the target branch. `--fail-on <severity>` (`critical`, `serious`,
 `moderate`, `minor`) exits `1` when the change introduces a counted violation at that
 severity or above; `critical` is a good start, `serious` is stricter. Findings static
-analysis cannot confirm, and best practices, never block.
+analysis cannot confirm, and best practices, never block. Neither does a finding silenced by a
+comment in the code (`equall-ignore`, `eslint-disable*`): the report lists it as silenced by
+the change, with the comment's reason. A lint comment silences the linter only, so when
+axe-core finds the same defect, its finding still counts and can block.
 
 On GitHub Actions, each new finding is annotated on its file and line. The base branch must
 be in the clone: use `actions/checkout` with `fetch-depth: 0`.
@@ -130,7 +133,12 @@ version stamps so results stay comparable across releases.
 
 Each issue carries a stable `fingerprint` (it survives reformatting, so the same issue can be
 tracked across commits). An issue static analysis cannot confirm has `review_only: true` and
-a `review_reason`, and is never counted. A merged issue lists the fingerprint it absorbed in
+a `review_reason`, and is never counted. An issue silenced by a comment in the code stays in
+the report with `ignored: true` and is never counted either: `ignore_source` says which
+comment (`equall-ignore`, `lint-directive` for `eslint-disable*`, `lint-config` for an inline
+rule configuration such as `/* eslint jsx-a11y/alt-text: "off" */`), and `ignore_reason`
+carries the text a lint directive gives after `--`. `summary.ignored_count` counts every
+ignored issue and `summary.ignored_by_source` splits it by source. A merged issue lists the fingerprint it absorbed in
 `merged_fingerprints`. The result also says what could not be checked: `unchecked` lists
 `{ scanner, file_path, reason }` per file, and `diagnostics` carries the same in plain text.
 
@@ -145,6 +153,7 @@ const diff = await runDiffScan({ base: 'origin/main', cwd: './my-project' })
 diff.new_issues      // counted violations the change introduced
 diff.new_review_only // introduced, but static analysis cannot confirm them
 diff.legacy_issues   // already there before the change
+diff.new_ignored     // silenced by a comment the change added, never counted
 ```
 
 Disk scans also carry `routes` — the URL patterns the project's file-based routing defines

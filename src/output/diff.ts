@@ -3,7 +3,7 @@ import type { DiffScanResult } from '../diff-scan.js'
 import { formatDiffGuardrail } from '../diff-scan.js'
 import { gatingIssues } from '../ci/diff-gate.js'
 import { BOLD, GRAY, RESET, RED, YELLOW, GREEN, setColorEnabled } from './color.js'
-import { cleanMessage } from './terminal.js'
+import { cleanMessage, ignoredWhy } from './terminal.js'
 
 export interface PrintDiffOptions {
   base: string                  // the ref as given or detected (e.g. origin/main)
@@ -42,6 +42,18 @@ export function printDiffResult(result: DiffScanResult, options: PrintDiffOption
   if (uncounted.length > 0) {
     console.log(`  ${BOLD}Also introduced, not counted${RESET} ${GRAY}— to review or advisory${RESET}`)
     for (const i of uncounted) printIssue(i, `${GRAY}○${RESET}`)
+    console.log()
+  }
+
+  // Silenced by a comment the change added: present, not counted, never gating. Listed so a
+  // silenced finding is not mistaken for a fixed one.
+  const silenced = result.new_ignored ?? []
+  if (silenced.length > 0) {
+    console.log(`  ${BOLD}Silenced by this change, not counted${RESET} ${GRAY}— the finding is still in the code${RESET}`)
+    for (const i of silenced) {
+      printIssue(i, `${GRAY}⊘${RESET}`)
+      console.log(`      ${GRAY}${ignoredWhy(i)}${RESET}`)
+    }
     console.log()
   }
 

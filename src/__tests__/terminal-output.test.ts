@@ -1,5 +1,5 @@
 import { describe, it, expect, vi } from 'vitest'
-import { printResult } from '../output/terminal.js'
+import { printResult, ignoredBreakdown, ignoredWhy } from '../output/terminal.js'
 import { scanBuffer } from '../scan.js'
 import type { EquallIssue, ScanResult, Severity } from '../types.js'
 
@@ -281,5 +281,26 @@ describe('terminal truncation (--all)', () => {
     render(result, true)
     render(result)
     expect(JSON.stringify(result)).toBe(before)
+  })
+})
+
+describe('ignored issues by source', () => {
+  const summary = (ignored_count: number, ignored_by_source?: Record<string, number>) =>
+    ({ ignored_count, ignored_by_source } as unknown as ScanResult['summary'])
+
+  it('names one source alone and splits only when both kinds are present', () => {
+    expect(ignoredBreakdown(summary(2, { 'equall-ignore': 2 }))).toBe('via equall-ignore')
+    expect(ignoredBreakdown(summary(3, { 'lint-directive': 2, 'lint-config': 1 }))).toBe('via lint comments')
+    expect(ignoredBreakdown(summary(4, { 'equall-ignore': 1, 'lint-directive': 3 }))).toBe('(1 by equall-ignore, 3 by lint comments)')
+    // A summary from before the per-source counts: equall-ignore was the only source.
+    expect(ignoredBreakdown(summary(1))).toBe('via equall-ignore')
+  })
+
+  it('gives the reason under a lint-silenced issue, stripped of terminal control sequences', () => {
+    const base = { ignored: true } as EquallIssue
+    expect(ignoredWhy({ ...base, ignore_source: 'lint-directive', ignore_reason: 'kiosk \u001b[2Jmode' })).toBe('lint comment: kiosk [2Jmode')
+    expect(ignoredWhy({ ...base, ignore_source: 'lint-directive' })).toBe('lint comment: no reason given')
+    expect(ignoredWhy({ ...base, ignore_source: 'lint-config' })).toBe('turned off by an inline lint configuration comment')
+    expect(ignoredWhy(base)).toBe('equall-ignore')
   })
 })
