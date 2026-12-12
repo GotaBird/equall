@@ -17,6 +17,7 @@ export type {
   ScanSummary,
   ScannerInfo,
   EquallIssue,
+  IgnoreSource,
   Severity,
   WcagLevel,
   WcagStandard,

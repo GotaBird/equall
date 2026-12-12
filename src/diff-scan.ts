@@ -2,9 +2,8 @@ import { execFile } from 'node:child_process'
 import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { promisify } from 'node:util'
-import { scanBuffer, deduplicateIssues } from './scan.js'
+import { scanBuffer, foldOccurrences } from './scan.js'
 import { fileTypeForPath, isDefaultExcluded } from './discover.js'
-import { mergeCrossEngineDuplicates } from './rules/equivalence.js'
 import { isBeyondTarget } from './scoring/score.js'
 import type { EquallIssue, UncheckedFile, WcagLevel } from './types.js'
 
@@ -39,6 +38,13 @@ export interface DiffScanResult {
   new_review_only: EquallIssue[] // Introduced, but static analysis can't confirm them (review_only)
   new_advisory: EquallIssue[]    // Introduced best-practice or above-target findings (never counted)
   legacy_issues: EquallIssue[] // Findings in changed files that already existed at base (any kind)
+  // Ignored findings (a lint directive, an inline lint configuration, equall-ignore) the change
+  // added: head ignored occurrences beyond the base ignored occurrences of the same fingerprint.
+  // Either a comment was added on an existing finding, or a violation was added together with
+  // its comment. Never counted and never in `new_issues`, so they never gate; listed so a
+  // silenced finding does not read as fixed. Optional for older consumers; runDiffScan always
+  // sets it ([] when none).
+  new_ignored?: EquallIssue[]
   not_testable: string[]       // Changed files outside the scannable set
   excluded: string[]           // Changed files skipped like a full scan skips them (tests, stories, builds)
   // Changed files a scanner could not check at HEAD (parse or analysis error). What that
@@ -51,6 +57,7 @@ export interface DiffScanResult {
     new_review_only_count: number
     new_advisory_count: number
     legacy_count: number
+    new_ignored_count?: number         // always set by runDiffScan
     not_testable_count: number
     excluded_count: number
     unchecked_count: number
@@ -257,10 +264,9 @@ async function classifyByCount(
 // engines is reported once, even when the file already held copies of it (the merge only
 // fires 1:1). Identical added copies fold into one new finding, as in a full scan.
 function foldClassified(headIssues: EquallIssue[], isNew: Set<EquallIssue>): { newIssues: EquallIssue[]; legacyIssues: EquallIssue[] } {
-  const fold = (issues: EquallIssue[]) => deduplicateIssues(mergeCrossEngineDuplicates(issues))
   return {
-    newIssues: fold(headIssues.filter((i) => isNew.has(i))),
-    legacyIssues: fold(headIssues.filter((i) => !isNew.has(i))),
+    newIssues: foldOccurrences(headIssues.filter((i) => isNew.has(i))),
+    legacyIssues: foldOccurrences(headIssues.filter((i) => !isNew.has(i))),
   }
 }
 
@@ -296,6 +302,7 @@ export async function runDiffScan(options: DiffScanOptions): Promise<DiffScanRes
   const newReviewOnly: EquallIssue[] = []
   const newAdvisory: EquallIssue[] = []
   const legacyIssues: EquallIssue[] = []
+  const newIgnored: EquallIssue[] = []
   const notTestable: string[] = []
   const excluded: string[] = []
   const unchecked: UncheckedFile[] = []
@@ -304,6 +311,7 @@ export async function runDiffScan(options: DiffScanOptions): Promise<DiffScanRes
   // Compare occurrence by occurrence, then fold the classified head issues (foldClassified).
   const scanOptions = { level, keepOccurrences: true }
   const active = (issues: EquallIssue[]) => issues.filter((i) => !i.ignored)
+  const ignoredOnly = (issues: EquallIssue[]) => issues.filter((i) => i.ignored)
 
   // Sequential on purpose: keeps memory flat and the output order stable.
   for (const file of changed) {
@@ -329,11 +337,13 @@ export async function runDiffScan(options: DiffScanOptions): Promise<DiffScanRes
 
     const headResult = await scanBuffer(headContent, file.path, scanOptions)
     const headIssues = active(headResult.issues)
+    const headIgnored = ignoredOnly(headResult.issues)
     unchecked.push(...(headResult.unchecked ?? []))
 
     // Whole-file scope: the base version of the SAME path is the reference set.
     const baseContent = file.status === 'A' ? null : await showFile(cwd, mergeBase, file.path)
-    const baseIssues = baseContent == null ? [] : active((await scanBuffer(baseContent, file.path, scanOptions)).issues)
+    const baseAll = baseContent == null ? [] : (await scanBuffer(baseContent, file.path, scanOptions)).issues
+    const baseIssues = active(baseAll)
 
     const { isNew, issues } = await classifyByCount(headIssues, baseIssues, () => head.added(mergeBase, file.path))
     const classified = foldClassified(issues, isNew)
@@ -343,6 +353,11 @@ export async function runDiffScan(options: DiffScanOptions): Promise<DiffScanRes
       else if (issue.wcag_criteria.length === 0 || isBeyondTarget(issue, level)) newAdvisory.push(issue)
       else newIssues.push(issue)
     }
+
+    // Ignored occurrences are classified the same way, against the base's ignored ones: a
+    // comment that was already there adds nothing, a comment the change added is listed.
+    const ignoredClassified = await classifyByCount(headIgnored, ignoredOnly(baseAll), () => head.added(mergeBase, file.path))
+    newIgnored.push(...foldClassified(ignoredClassified.issues, ignoredClassified.isNew).newIssues)
     filesScanned++
   }
 
@@ -355,6 +370,7 @@ export async function runDiffScan(options: DiffScanOptions): Promise<DiffScanRes
     new_review_only: newReviewOnly,
     new_advisory: newAdvisory,
     legacy_issues: legacyIssues,
+    new_ignored: newIgnored,
     not_testable: notTestable,
     excluded,
     unchecked,
@@ -365,6 +381,7 @@ export async function runDiffScan(options: DiffScanOptions): Promise<DiffScanRes
       new_review_only_count: newReviewOnly.length,
       new_advisory_count: newAdvisory.length,
       legacy_count: legacyIssues.length,
+      new_ignored_count: newIgnored.length,
       not_testable_count: notTestable.length,
       excluded_count: excluded.length,
       unchecked_count: unchecked.length,
@@ -376,10 +393,11 @@ export async function runDiffScan(options: DiffScanOptions): Promise<DiffScanRes
 // even at zero new — it always names the legacy debt, the untested files, and the next step.
 // Findings introduced but not counted (review-only, advisory) are named only when present.
 export function formatDiffGuardrail(result: DiffScanResult): string {
-  const { new_count, new_review_only_count = 0, new_advisory_count = 0, legacy_count, not_testable_count, unchecked_count = 0 } = result.summary
+  const { new_count, new_review_only_count = 0, new_advisory_count = 0, new_ignored_count = 0, legacy_count, not_testable_count, unchecked_count = 0 } = result.summary
   const uncounted = [
     new_review_only_count > 0 ? `${new_review_only_count} new to review` : '',
     new_advisory_count > 0 ? `${new_advisory_count} new advisory` : '',
+    new_ignored_count > 0 ? `${new_ignored_count} newly silenced` : '',
   ].filter(Boolean)
   const blind = unchecked_count > 0 ? [`${unchecked_count} not checked`] : []
   return [`${new_count} new`, ...uncounted, `${legacy_count} legacy`, ...blind, `${not_testable_count} not statically testable`].join(' · ') + ' → run the rendered check'

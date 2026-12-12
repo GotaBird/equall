@@ -37,7 +37,9 @@ export function resolveBaseRef(explicit: string | true, env: NodeJS.ProcessEnv =
 }
 
 // Counted violations the change introduced at or above the threshold. Review-only,
-// best-practice and above-target findings are never in `new_issues`, so they never gate.
+// best-practice, above-target and silenced (ignored) findings are never in `new_issues`, so they
+// never gate. A lint comment silences only the linter: when axe sees the same defect, axe's
+// finding stays in `new_issues` and gates.
 export function gatingIssues(result: DiffScanResult, failOn: Severity | null): EquallIssue[] {
   if (!failOn) return []
   return result.new_issues.filter((i) => RANK[i.severity] >= RANK[failOn])
@@ -54,13 +56,23 @@ export function computeDiffExitCode(result: DiffScanResult, failOn: Severity | n
 const escapeData = (s: string) => s.replace(/%/g, '%25').replace(/\r/g, '%0D').replace(/\n/g, '%0A')
 const escapeProperty = (s: string) => escapeData(s).replace(/:/g, '%3A').replace(/,/g, '%2C')
 
+// What a silenced finding's annotation and summary row say about why it is not counted.
+const silencedBy = (i: EquallIssue): string =>
+  i.ignore_source === 'lint-config'
+    ? 'turned off by an inline lint configuration comment'
+    : i.ignore_source === 'equall-ignore'
+      ? 'ignored by an equall-ignore comment'
+      : `silenced by a lint comment: ${i.ignore_reason ?? 'no reason given'}`
+
 function annotation(level: 'error' | 'warning' | 'notice', issue: EquallIssue, title: string): string {
   const props = [`file=${escapeProperty(issue.file_path)}`]
   if (issue.line != null) props.push(`line=${issue.line}`)
   if (issue.line != null && issue.column != null) props.push(`col=${issue.column}`)
   props.push(`title=${escapeProperty(title)}`)
   const criteria = issue.wcag_criteria.length > 0 ? ` (WCAG ${issue.wcag_criteria.join(', ')})` : ''
-  const reason = issue.review_only && issue.review_reason ? ` ${issue.review_reason}` : ''
+  const reason = issue.ignored
+    ? ` Not counted, ${silencedBy(issue)}.`
+    : issue.review_only && issue.review_reason ? ` ${issue.review_reason}` : ''
   return `::${level} ${props.join(',')}::${escapeData(`${issue.scanner_rule_id}: ${cleanMessage(issue.message)}${criteria}${reason}`)}`
 }
 
@@ -77,6 +89,7 @@ export function formatAnnotations(result: DiffScanResult, failOn: Severity | nul
     ),
     ...result.new_review_only.map((i) => annotation('notice', i, 'Equall · to review (not counted)')),
     ...result.new_advisory.map((i) => annotation('notice', i, 'Equall · advisory (not counted)')),
+    ...(result.new_ignored ?? []).map((i) => annotation('notice', i, 'Equall · silenced in this change (not counted)')),
     ...(result.unchecked ?? []).map(
       (u) =>
         `::warning file=${escapeProperty(u.file_path)},title=${escapeProperty('Equall · not checked')}::` +
@@ -86,6 +99,9 @@ export function formatAnnotations(result: DiffScanResult, failOn: Severity | nul
 }
 
 const md = (s: string) => s.replace(/\|/g, '\\|').replace(/\r?\n/g, ' ')
+// Free text from the scanned code (a lint directive's reason): also neutralise the characters
+// that would let it render as HTML, a link, an image or code in the job summary.
+const mdText = (s: string) => md(s.replace(/[\\`*_[\]<>!]/g, (c) => `\\${c}`))
 
 // Markdown for the job summary ($GITHUB_STEP_SUMMARY). GitHub shows at most 10 error and 10
 // warning annotations per step, so the summary is where every finding is listed.
@@ -97,11 +113,12 @@ export function formatStepSummary(result: DiffScanResult, base: string, failOn: 
       ? `**Check fails**: ${gating.size} new violation(s) at ${failOn} or above.`
       : `**Check passes**: no new violation at ${failOn} or above. The rendered page still needs its own check.`
   const row = (i: EquallIssue, kind: string) =>
-    `| ${kind} | ${i.severity} | \`${md(i.line != null ? `${i.file_path}:${i.line}` : i.file_path)}\` | ${md(i.scanner_rule_id)} | ${md(i.wcag_criteria.join(', '))} | ${md(cleanMessage(i.message))} |`
+    `| ${kind} | ${i.severity} | \`${md(i.line != null ? `${i.file_path}:${i.line}` : i.file_path)}\` | ${md(i.scanner_rule_id)} | ${md(i.wcag_criteria.join(', '))} | ${md(cleanMessage(i.message))}${i.ignored ? ` (not counted, ${mdText(silencedBy(i))})` : ''} |`
   const rows = [
     ...result.new_issues.map((i) => row(i, gating.has(i) ? 'blocking' : 'new')),
     ...result.new_review_only.map((i) => row(i, 'to review')),
     ...result.new_advisory.map((i) => row(i, 'advisory')),
+    ...(result.new_ignored ?? []).map((i) => row(i, 'silenced')),
   ]
   const lines = [`### Equall: changes since ${md(base)}`, '', md(formatDiffGuardrail(result)), '', verdict, '']
   if (rows.length > 0) {

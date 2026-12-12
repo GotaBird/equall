@@ -23,8 +23,14 @@ export interface EquallIssue {
   // Fix
   suggestion: string | null          // How to fix it
 
-  // Suppression
-  ignored?: boolean                  // true if suppressed by equall-ignore comment
+  // Suppression. An ignored issue is present in the code but not counted: excluded from the
+  // score, the violation counts and the conformance failures. Its absence is never a fix.
+  ignored?: boolean                  // true if suppressed by a comment in the scanned code
+  ignore_source?: IgnoreSource       // set whenever `ignored` is true: which comment silenced it
+  // The lint directive's justification (the text after `--`), as plain text: control
+  // characters stripped, whitespace collapsed, capped at 500 characters. Absent when the
+  // directive gives none, and for the `lint-config` and `equall-ignore` sources.
+  ignore_reason?: string
 
   // Review-only: a finding static analysis cannot confirm (e.g. axe on markup reconstructed
   // from component source, on an element whose name or content depends on props, runtime
@@ -50,6 +56,13 @@ export interface EquallIssue {
   // still names the surviving engine, so existing consumers are unaffected.
   scanners?: string[]
 }
+
+// What silenced an ignored issue:
+// - `equall-ignore`: Equall's own comment (`equall-ignore-next-line`, `equall-ignore-file`);
+// - `lint-directive`: an `eslint-disable*` comment naming the rule (or all rules);
+// - `lint-config`: an inline rule configuration comment (`/* eslint jsx-a11y/<rule>: "off" */`).
+// The lint sources are a fact of the code: when the comment goes, the issue comes back counted.
+export type IgnoreSource = 'equall-ignore' | 'lint-directive' | 'lint-config'
 
 export type WcagLevel = 'A' | 'AA' | 'AAA'
 // The WCAG version the conformance VIEW is rendered against. `wcag22` (default) is
@@ -127,7 +140,7 @@ export interface CriterionConformance {
   verdict: ConformanceVerdict
   evidence?: string[]                  // failing issue fingerprints — `fail` only
   reason?: string                      // why not verifiable / not tested — verdicts 3–5 only
-  accepted_exceptions?: number         // count of equall-ignore'd issues on this criterion —
+  accepted_exceptions?: number         // count of ignored issues (any source) on this criterion —
                                        // inventory only, never counted in the failing set
                                        // (per-exception reasons are a planned follow-up). Absent = 0.
 }
@@ -240,7 +253,10 @@ export interface ScanSummary {
   by_scanner: Record<string, number>
   criteria_tested: string[]            // WCAG criteria IDs that were evaluated
   criteria_failed: string[]            // WCAG criteria IDs that had violations
-  ignored_count: number                // Issues suppressed via equall-ignore comments
+  ignored_count: number                // Ignored issues, whatever silenced them (see ignored_by_source)
+  // Ignored issues per source; a source with none is absent. Optional for older consumers;
+  // runScan always sets it ({} when nothing is ignored).
+  ignored_by_source?: Partial<Record<IgnoreSource, number>>
 }
 
 export interface ScannerInfo {

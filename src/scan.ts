@@ -12,7 +12,7 @@ import { clearVueTemplateCache, vueTemplateParseFailed, vueRawTextSwallow } from
 import { partitionPageLevelIssues, summarizeReclassified } from './rules/page-level.js'
 import { mergeCrossEngineDuplicates } from './rules/equivalence.js'
 import { detectRoutes, type RouteDetection } from './routes.js'
-import type { ScanOptions, ScanResult, ScannerInfo, EquallIssue, WcagLevel, WcagStandard, FileEntry, UncheckedFile } from './types.js'
+import type { ScanOptions, ScanResult, ScannerInfo, EquallIssue, IgnoreSource, WcagLevel, WcagStandard, FileEntry, UncheckedFile } from './types.js'
 
 // A single in-memory file: code provided directly instead of read from disk (T1.1).
 export interface FileInput {
@@ -67,6 +67,7 @@ function attachEmptyReport(result: ScanResult, files: FileEntry[], scanOptions: 
   result.confidence_flags = computeConfidenceFlags(files)
   result.diagnostics = diagnostics
   result.unchecked = []
+  result.summary.ignored_by_source = {}
   // Tri-state (see ScanResult.routes): absent when detection was not attempted.
   if (detection) result.routes = detection.routes
   return result
@@ -147,7 +148,8 @@ export async function runScan(options: RunScanOptions = {}): Promise<ScanResult>
         name: scanner.name,
         version: scanner.version,
         rules_count: 0, // Could be enhanced per scanner
-        issues_found: issues.length,
+        // Findings a lint comment silenced are not counted here, as before they were reported.
+        issues_found: issues.filter((i) => !isLintIgnored(i)).length,
       })
     } else {
       const err = result.reason instanceof Error ? result.reason.message : String(result.reason)
@@ -175,7 +177,8 @@ export async function runScan(options: RunScanOptions = {}): Promise<ScanResult>
   // see rules/equivalence.ts), then deduplicate within engines (same file + same
   // rule + same line = one issue). Both run before fingerprinting, so surviving
   // issues keep the identity they would have had anyway.
-  const deduped = options.keepOccurrences ? allIssues : deduplicateIssues(mergeCrossEngineDuplicates(allIssues))
+  // Findings a lint comment silenced stay out of the cross-engine merge (foldOccurrences).
+  const deduped = options.keepOccurrences ? allIssues : foldOccurrences(allIssues)
 
   // 5b. Reclassify page-level rules on fragment units — engine-agnostic
   // post-filter, after dedup (honest counts) and before ignores (an equall-ignore on a
@@ -231,6 +234,7 @@ export async function runScan(options: RunScanOptions = {}): Promise<ScanResult>
   const activeFingerprinted = inStableOrder(counted)
   result.issues = [...activeFingerprinted, ...inStableOrder(reviewOnly), ...inStableOrder(ignored)]
   result.summary.ignored_count = ignored.length
+  result.summary.ignored_by_source = countIgnoredBySource(ignored)
 
   // 10. Attach the honest coverage report computed above.
   // Always attached ([] when none) so the emitted JSON shape stays stable.
@@ -288,8 +292,33 @@ export function scanBuffer(
   return runScan({ ...options, files: [{ path: filename, content }] })
 }
 
+// Ignored issues per source, for ScanSummary.ignored_by_source (a source with none is absent).
+export function countIgnoredBySource(ignored: EquallIssue[]): Partial<Record<IgnoreSource, number>> {
+  const counts: Partial<Record<IgnoreSource, number>> = {}
+  for (const issue of ignored) {
+    const source = issue.ignore_source ?? 'equall-ignore'
+    counts[source] = (counts[source] ?? 0) + 1
+  }
+  return counts
+}
+
+const isLintIgnored = (issue: EquallIssue) =>
+  issue.ignored === true && (issue.ignore_source === 'lint-directive' || issue.ignore_source === 'lint-config')
+
+// Fold raw occurrences the way a full scan does: cross-engine merge, then within-engine dedup.
+// A finding a lint comment silenced is kept out of the merge: the comment addresses the linter
+// only, so the axe finding of the same defect must stay counted, not be absorbed into an ignored
+// survivor. Silenced findings are deduplicated among themselves.
+export function foldOccurrences(issues: EquallIssue[]): EquallIssue[] {
+  const silenced = issues.filter(isLintIgnored)
+  const rest = issues.filter((i) => !isLintIgnored(i))
+  return [...deduplicateIssues(mergeCrossEngineDuplicates(rest)), ...deduplicateIssues(silenced)]
+}
+
 // Apply equall-ignore comments to suppress known false positives.
 // Issues with ignored: true are excluded from scoring but included in JSON output.
+// An issue a scanner already reported as ignored (a lint directive) passes through unchanged:
+// when both comments cover it, its source stays the lint one.
 export function applyIgnoreComments(
   issues: EquallIssue[],
   files: FileEntry[]
@@ -314,9 +343,14 @@ export function applyIgnoreComments(
   const ignored: EquallIssue[] = []
 
   for (const issue of issues) {
+    if (issue.ignored) {
+      ignored.push(issue)
+      continue
+    }
+
     // File-level ignore
     if (ignoredFiles.has(issue.file_path)) {
-      ignored.push({ ...issue, ignored: true })
+      ignored.push({ ...issue, ignored: true, ignore_source: 'equall-ignore' })
       continue
     }
 
@@ -336,12 +370,12 @@ export function applyIgnoreComments(
           if (match) {
             // Only ignore if rule-id matches
             if (match[1] === issue.scanner_rule_id) {
-              ignored.push({ ...issue, ignored: true })
+              ignored.push({ ...issue, ignored: true, ignore_source: 'equall-ignore' })
               continue
             }
           } else {
             // No rule-id = ignore all issues on that line
-            ignored.push({ ...issue, ignored: true })
+            ignored.push({ ...issue, ignored: true, ignore_source: 'equall-ignore' })
             continue
           }
         }
