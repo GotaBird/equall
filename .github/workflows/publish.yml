@@ -36,8 +36,28 @@ jobs:
       - run: npm test
       - run: npm run lint
 
+  # Resolves the npm dist-tag before the `npm` environment approval, so the
+  # approver sees it. Repository variable NPM_DIST_TAG: `latest` (or unset) or `next`.
+  dist-tag:
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    outputs:
+      tag: ${{ steps.resolve.outputs.tag }}
+    steps:
+      - id: resolve
+        env:
+          NPM_DIST_TAG: ${{ vars.NPM_DIST_TAG }}
+        run: |
+          TAG="${NPM_DIST_TAG:-latest}"
+          case "$TAG" in
+            latest|next) ;;
+            *) echo "::error::NPM_DIST_TAG must be unset, latest or next"; exit 1 ;;
+          esac
+          echo "npm dist-tag for $GITHUB_REF_NAME: $TAG" | tee -a "$GITHUB_STEP_SUMMARY"
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+
   publish:
-    needs: ci
+    needs: [ci, dist-tag]
     if: startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
     # Trusted publishing: configure the npmjs trusted publisher for this repo,
@@ -87,7 +107,16 @@ jobs:
         # npm 12.0.0 (2026-07-08) installs with libnpmpublish unable to resolve its
         # sigstore dependency, so `npm@latest` breaks every publish. Run via npx so
         # the runner's own npm install is never mutated.
-        run: npx -y npm@11 publish --provenance --access public
+        env:
+          DIST_TAG: ${{ needs.dist-tag.outputs.tag }}
+        run: |
+          case "$DIST_TAG" in latest|next) ;; *) echo "::error::invalid dist-tag"; exit 1 ;; esac
+          echo "Publishing with npm dist-tag: $DIST_TAG"
+          # `latest` keeps npm's implicit default: an explicit `--tag latest` would
+          # switch off npm's refusal of prereleases and of versions below `latest`.
+          set --
+          if [ "$DIST_TAG" = next ]; then set -- --tag next; fi
+          npx -y npm@11 publish --provenance --access public "$@"
 
       - name: Extract release notes from CHANGELOG
         run: |
@@ -105,3 +134,5 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           body_path: release-notes.md
+          # A version held on `next` is not the repository's latest release either.
+          make_latest: ${{ needs.dist-tag.outputs.tag == 'latest' }}
