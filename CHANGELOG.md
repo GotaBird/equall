@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-12-25
+
+Findings silenced by a lint comment now appear in the report as ignored, with their source and
+reason, instead of disappearing. They are not counted: `score_model` stays 3, and the same
+code gets the same score as with 0.4.0.
+
 ### Added
 
 - **Findings silenced by `eslint-disable*` are reported as ignored**, with `ignore_source:
@@ -27,6 +33,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   counted `equall-ignore` comments only; it now also counts findings silenced by lint
   comments, so it can grow on code that has them. `summary.ignored_by_source` gives the
   split. The terminal summary line names the source (`via lint comments`, or both counts).
+- **A `^0.4.0` range does not include 0.5.0**, including the GitHub Action's default version
+  range. Raise the range to `^0.5.0` to get it.
 
 **Before upgrading**, a consumer that tracks issues by fingerprint must map a reappearing
 finding with `ignored: true` to ignored, not reopened, and return a lint-ignored finding to
