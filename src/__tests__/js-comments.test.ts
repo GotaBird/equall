@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { mayHaveMarkupInComment, neutralizeCommentMarkup } from '../utils/js-comments.js'
+import { hasInlineRuleConfig, mayHaveMarkupInComment, neutralizeCommentMarkup } from '../utils/js-comments.js'
 import { extractHtml } from '../utils/html-extract.js'
 import { scanBuffer } from '../scan.js'
 import type { EquallIssue, ScanResult } from '../types.js'
@@ -132,6 +132,65 @@ describe('mayHaveMarkupInComment', () => {
     expect(mayHaveMarkupInComment(openers)).toBe(false)
     expect(mayHaveMarkupInComment('// x\n'.repeat(60000) + '<p/>')).toBe(false)
     expect(performance.now() - started).toBeLessThan(500)
+  })
+})
+
+// The check that decides whether a file is linted a second time with inline configuration off.
+describe('hasInlineRuleConfig', () => {
+  it('finds a configuration comment that names a jsx-a11y rule', () => {
+    const yes = [
+      '/* eslint jsx-a11y/alt-text: "off" */',
+      '/*eslint jsx-a11y/alt-text: 0*/',
+      '/*\n  eslint\n  no-console: "off",\n  jsx-a11y/alt-text: "off"\n*/',
+      '/* eslint no-x: ["error", "a * b / c"], jsx-a11y/alt-text: "off" */',
+      '/* eslint no-console: "off" */\n/* eslint jsx-a11y/alt-text: "off" */',
+      '/* note */ const a = 1 /* eslint jsx-a11y/alt-text: "off" */',
+    ]
+    for (const text of yes) expect(hasInlineRuleConfig(text), JSON.stringify(text)).toBe(true)
+  })
+
+  it('ignores other comments', () => {
+    const no = [
+      '',
+      '/* eslint-disable jsx-a11y/alt-text */',
+      '/* eslint no-console: "off" */',
+      '/* eslint no-console: "off" */ // jsx-a11y/alt-text',
+      '// eslint jsx-a11y/alt-text: "off"',
+      'const name = "jsx-a11y/alt-text"',
+    ]
+    for (const text of no) expect(hasInlineRuleConfig(text), JSON.stringify(text)).toBe(false)
+  })
+
+  it('agrees with the pattern it replaces on generated inputs', () => {
+    const reference = /\/\*\s*eslint\s(?:(?!\*\/)[\s\S])*?jsx-a11y\//
+    const pieces = ['/*', '*/', '/', '*', ' ', '\n', 'eslint', '/* eslint ', 'jsx-a11y/', 'a', '//', '"']
+    let seed = 11
+    const next = () => (seed = (seed * 1103515245 + 12345) & 0x7fffffff) >> 8
+    let matches = 0
+    for (let n = 0; n < 20000; n++) {
+      let text = ''
+      for (let k = next() % 14; k >= 0; k--) text += pieces[next() % pieces.length]
+      const expected = reference.test(text)
+      if (expected) matches++
+      expect(hasInlineRuleConfig(text), JSON.stringify(text)).toBe(expected)
+    }
+    // Both answers are exercised, not only the easy one.
+    expect(matches).toBeGreaterThan(400)
+    expect(matches).toBeLessThan(19600)
+  })
+
+  it('stays fast on large repetitive files', () => {
+    const fill = (unit: string) => unit.repeat(Math.ceil(1_000_000 / unit.length))
+    const files = [
+      fill('/* eslint '),
+      fill('// /* eslint \n'),
+      fill('const s = "/* eslint "\n'),
+      fill('/* eslint a: 0 */ ') + 'jsx-a11y/',
+      '/*' + fill(' '),
+    ]
+    const started = performance.now()
+    for (const text of files) expect(hasInlineRuleConfig(text)).toBe(false)
+    expect(performance.now() - started).toBeLessThan(1000)
   })
 })
 
