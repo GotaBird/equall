@@ -114,7 +114,7 @@ describe('mayHaveMarkupInComment', () => {
     const reference = /\/\/[^\n]*<|\/\*(?:(?!\*\/)[\s\S])*?<(?:(?!\*\/)[\s\S])*?\*\//
     const pieces = ['//', '/*', '*/', '<', '\n', 'a', ' ', '/', '*']
     let seed = 7
-    const next = () => (seed = (seed * 1103515245 + 12345) & 0x7fffffff)
+    const next = () => (seed = (Math.imul(seed, 1103515245) + 12345) & 0x7fffffff) >> 8
     for (let n = 0; n < 3000; n++) {
       let text = ''
       for (let k = next() % 12; k >= 0; k--) text += pieces[next() % pieces.length]
@@ -165,7 +165,7 @@ describe('hasInlineRuleConfig', () => {
     const reference = /\/\*\s*eslint\s(?:(?!\*\/)[\s\S])*?jsx-a11y\//
     const pieces = ['/*', '*/', '/', '*', ' ', '\n', 'eslint', '/* eslint ', 'jsx-a11y/', 'a', '//', '"']
     let seed = 11
-    const next = () => (seed = (seed * 1103515245 + 12345) & 0x7fffffff) >> 8
+    const next = () => (seed = (Math.imul(seed, 1103515245) + 12345) & 0x7fffffff) >> 8
     let matches = 0
     for (let n = 0; n < 20000; n++) {
       let text = ''
