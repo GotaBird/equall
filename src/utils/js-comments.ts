@@ -49,6 +49,27 @@ export function mayHaveMarkupInComment(content: string): boolean {
   return false
 }
 
+// Does this text carry an inline configuration comment naming a jsx-a11y rule:
+// `/* eslint jsx-a11y/<rule>: … */`, the rule named anywhere before the comment closes (other
+// rules' options may contain a `*`)? `eslint-disable*` does not count: the word must be
+// followed by whitespace. It also answers yes for such text inside a string or a line comment,
+// which only costs a second lint pass. As above, every cursor only moves forward, so the cost
+// is linear in the length of the text whatever it contains.
+export function hasInlineRuleConfig(content: string): boolean {
+  const opening = /\/\*\s*eslint\s/g
+  let rule = -1
+  while (opening.test(content)) {
+    const start = opening.lastIndex
+    if (rule < start) rule = content.indexOf('jsx-a11y/', start)
+    if (rule === -1) return false
+    const close = content.indexOf('*/', start)
+    if (close === -1 || rule < close) return true
+    // Any other opening before this close is followed by the same close, so skip past it.
+    opening.lastIndex = close
+  }
+  return false
+}
+
 // `type` is the file type ('jsx' or 'tsx'); it tells the parser how to read the file.
 export function neutralizeCommentMarkup(content: string, type: string): string {
   // Most files have no `<` in any comment: skip them without parsing.

@@ -18,6 +18,7 @@
 // (signature counts) is built once per file, so each finding costs one lookup.
 
 import { neutralizeCommentMarkup } from './js-comments.js'
+import { delimitedBlocks, elementBlocks, firstTemplateContent, replaceBlocks, returnedMarkup, type Span } from './markup-scan.js'
 
 export interface SourceLocation {
   line: number   // 1-based
@@ -90,27 +91,21 @@ export function locateHtmlElement(
 
 // --- Component sources -------------------------------------------------------------------
 
-// Replace a range with spaces, keeping line breaks, so offsets and lines are unchanged.
-function blank(text: string, start: number, end: number): string {
-  return text.slice(0, start) + text.slice(start, end).replace(/[^\n\r]/g, ' ') + text.slice(end)
-}
-
-function blankAll(text: string, pattern: RegExp): string {
-  let out = text
-  for (const m of text.matchAll(pattern)) out = blank(out, m.index!, m.index! + m[0].length)
-  return out
+// Replace ranges with spaces, keeping line breaks, so offsets and lines are unchanged.
+function blankAll(text: string, blocks: Span[]): string {
+  return replaceBlocks(text, blocks, (block) => block.replace(/[^\n\r]/g, ' '))
 }
 
 // Keep only [start, end) of the text (everything else blanked).
 function keepOnly(text: string, start: number, end: number): string {
-  return blank(blank(text, end, text.length), 0, start)
+  return blankAll(text, [[0, start], [end, text.length]])
 }
 
 // Elements whose content never becomes elements of the scanned document: raw text
 // (<textarea>, <title>, <noscript> with scripting on, <xmp>, <script>, <style>) or an inert
 // template fragment (<template>, which document queries do not enter). A tag inside them is
 // never the element axe reported on.
-const OPAQUE_CONTENT = /<(template|textarea|title|noscript|xmp|script|style)(?=[\s/>])[\s\S]*?<\/\1\s*>/gi
+const OPAQUE_CONTENT = ['template', 'textarea', 'title', 'noscript', 'xmp', 'script', 'style']
 
 // The source with every region the extraction does not hand to axe blanked out (offsets
 // preserved), mirroring extractHtml: a tag in the frontmatter, a <script>, a comment or a
@@ -118,23 +113,22 @@ const OPAQUE_CONTENT = /<(template|textarea|title|noscript|xmp|script|style)(?=[
 export function markupRegion(content: string, type: string): string {
   let text = content
   if (type === 'vue') {
-    const m = /<template[^>]*>([\s\S]*?)<\/template>/d.exec(text)
-    if (!m?.indices?.[1]) return ''
-    text = keepOnly(text, m.indices[1][0], m.indices[1][1])
+    const span = firstTemplateContent(text)
+    if (!span) return ''
+    text = keepOnly(text, ...span)
   } else if (type === 'jsx' || type === 'tsx') {
-    const m = /return\s*\(\s*([\s\S]*?)\s*\)\s*[;\n}]/d.exec(text)
-      ?? /return\s+(<[\s\S]*?>[\s\S]*?<\/[\s\S]*?>)/d.exec(text)
-    if (!m?.indices?.[1]) return ''
+    const span = returnedMarkup(text)
+    if (!span) return ''
     // Same view as extractHtml: the region is located on the file as written, and a tag
     // named inside a comment is not a candidate (same offsets in the neutralized copy).
-    text = keepOnly(neutralizeCommentMarkup(text, type), m.indices[1][0], m.indices[1][1])
-    text = blankAll(text, /\{\/\*[\s\S]*?\*\/\}/g)
+    text = keepOnly(neutralizeCommentMarkup(text, type), ...span)
+    text = blankAll(text, delimitedBlocks(text, '{/*', '*/}'))
   } else if (type === 'astro') {
     const fm = /^---[\s\S]*?---\n?/.exec(text)
-    if (fm) text = blank(text, 0, fm[0].length)
+    if (fm) text = blankAll(text, [[0, fm[0].length]])
   }
-  text = blankAll(text, /<!--[\s\S]*?-->/g)
-  return blankAll(text, OPAQUE_CONTENT)
+  text = blankAll(text, delimitedBlocks(text, '<!--', '-->'))
+  return blankAll(text, elementBlocks(text, OPAQUE_CONTENT))
 }
 
 // JSX attribute names the extraction translates to their HTML spelling.
