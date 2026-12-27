@@ -7,6 +7,7 @@ import {
   returnedMarkup,
   type Span,
 } from '../utils/markup-scan.js'
+import { markupRegion } from '../utils/source-location.js'
 
 // Each search must give exactly what a direct pattern gives. The patterns are the reference
 // here and are not shipped: they read the text again from every opening.
@@ -144,6 +145,32 @@ describe('replaceBlocks', () => {
   it('replaces each block and keeps the rest', () => {
     expect(replaceBlocks('ab[c]d[e]', [[2, 5], [6, 9]], (b) => b.toUpperCase())).toBe('ab[C]d[E]')
     expect(replaceBlocks('abc', [], () => 'x')).toBe('abc')
+  })
+})
+
+describe('markupRegion', () => {
+  // Lines and columns are read from offsets in this text, so nothing in it may move.
+  it('keeps the length and every line break, whatever it blanks', () => {
+    const noise = '<!-- a\r\n<img> \u{1F600} -->\n<title>b\r</title>\r\n<script>\n"</p>"\r\n</script>\u2028<TEXTAREA>\né</TEXTAREA >'
+    const markup = `<main>\r\n  <p id="kept">text \u{1F600}</p>\n  ${noise}\r  <img src="kept.png">\n</main>`
+    const sources: Record<string, string> = {
+      tsx: `// \u{1F600} <b>\r\nexport function A() {\n  return (\r\n    ${markup.replace('<main>', '<main>{/* c\r\n<i> */}')}\n  )\n}\r\n`,
+      jsx: `const a = 1\r\nexport const B = () => {\n  return <p id="kept">\r\n<img src="kept.png"></p>\n}\n`,
+      vue: `<script>\r\nlet a\n</script>\n<template>\r\n${markup}\n</template>\r\n<style>\np {}\n</style>`,
+      svelte: `<style>\r\np {}\n</style>\n${markup}`,
+      astro: `---\r\nconst a = '<b>'\n---\n${markup}`,
+      html: markup,
+    }
+    const breaks = (text: string) => [...text.matchAll(/[\r\n]/g)].map((m) => [m.index, m[0]])
+    for (const [type, source] of Object.entries(sources)) {
+      const region = markupRegion(source, type)
+      expect(region.length, type).toBe(source.length)
+      expect(breaks(region), type).toEqual(breaks(source))
+      // Blanked text is spaces; what stays is where it was.
+      expect(region.split('').every((c, i) => c === ' ' || region[i] === source[i]), type).toBe(true)
+      for (const kept of ['<p id="kept">', '<img src="kept.png">']) expect(region.indexOf(kept), type).toBe(source.indexOf(kept))
+      for (const gone of ['<!--', '<title>', '<script>', '<style>', '<TEXTAREA>', '<b>', '<i>']) expect(region, type).not.toContain(gone)
+    }
   })
 })
 
