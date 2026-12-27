@@ -1,7 +1,7 @@
 import { readFile, writeFile } from 'node:fs/promises'
 import { resolve } from 'node:path'
 import { scanBuffer } from './scan.js'
-import { listTreeFiles } from './utils/tree-files.js'
+import { listTreeFiles, pathInTree } from './utils/tree-files.js'
 import type { EquallIssue } from './types.js'
 
 export interface IgnoreEntry {
@@ -57,6 +57,7 @@ export async function findIgnores(rootPath: string): Promise<IgnoreEntry[]> {
 
 // Add equall-ignore-file at the top of a file
 export async function addIgnoreFile(rootPath: string, filePath: string): Promise<{ file: string; comment: string } | null> {
+  if ((await pathInTree(rootPath, filePath)) === null) return null
   const absolutePath = resolve(rootPath, filePath)
   let content: string
   try {
@@ -152,6 +153,7 @@ export async function addIgnore(
   const targetLine = parseInt(target.slice(colonIdx + 1), 10)
   if (isNaN(targetLine) || targetLine < 1) return null
 
+  if ((await pathInTree(rootPath, targetFile)) === null) return null
   const absolutePath = resolve(rootPath, targetFile)
   let content: string
   try {
@@ -239,6 +241,7 @@ export async function checkLineIgnore(rootPath: string, target: string, ruleId?:
   const targetFile = target.slice(0, colonIdx)
   const targetLine = parseInt(target.slice(colonIdx + 1), 10)
   if (isNaN(targetLine) || targetLine < 1) return null
+  if ((await pathInTree(rootPath, targetFile)) === null) return null
   let content: string
   try {
     content = await readFile(resolve(rootPath, targetFile), 'utf-8')

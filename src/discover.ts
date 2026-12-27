@@ -1,7 +1,7 @@
 import { readFile } from 'node:fs/promises'
 import { resolve, extname } from 'node:path'
 import { normalize as posixNormalize } from 'node:path/posix'
-import { listTreeFiles } from './utils/tree-files.js'
+import { listTree } from './utils/tree-files.js'
 import type { FileEntry, FileType, ScanOptions } from './types.js'
 
 // Map file extensions to our FileType
@@ -89,7 +89,8 @@ export function isDefaultExcluded(path: string): boolean {
 
 export async function discoverFiles(
   rootPath: string,
-  options: ScanOptions
+  options: ScanOptions,
+  diagnostics?: string[],
 ): Promise<FileEntry[]> {
   const includePatterns = options.include_patterns.length > 0
     ? options.include_patterns
@@ -100,7 +101,11 @@ export async function discoverFiles(
     ...options.exclude_patterns,
   ]
 
-  const paths = await listTreeFiles(rootPath, includePatterns, excludePatterns)
+  const { paths, links } = await listTree(rootPath, includePatterns, excludePatterns)
+  if (links > 0) {
+    // Only how many: where a link leads is not the report's business.
+    diagnostics?.push(`[discovery] ${links} symbolic link${links > 1 ? 's were' : ' was'} not followed. To check a linked folder, scan it directly.`)
+  }
 
   const files: FileEntry[] = []
 

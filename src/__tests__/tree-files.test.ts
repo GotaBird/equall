@@ -1,12 +1,12 @@
 import { describe, it, expect, beforeEach, afterEach } from 'vitest'
-import { mkdtemp, mkdir, writeFile, rm, symlink } from 'node:fs/promises'
+import { mkdtemp, mkdir, readFile, writeFile, rm, symlink } from 'node:fs/promises'
 import { execFileSync } from 'node:child_process'
 import { join, dirname } from 'node:path'
 import { tmpdir } from 'node:os'
 import { globby } from 'globby'
 import { runScan } from '../scan.js'
 import { runDiffScan } from '../diff-scan.js'
-import { findIgnores } from '../ignores.js'
+import { addIgnore, addIgnoreFile, checkLineIgnore, findIgnores } from '../ignores.js'
 import { listTreeFiles } from '../utils/tree-files.js'
 
 const IMG = '<!-- equall-ignore-next-line x -->\n<img src="a.png">\n'
@@ -52,12 +52,67 @@ describe('listing the files of a project', () => {
     expect(result.summary.files_scanned).toBe(2)
   }, 20_000)
 
-  it('ignores links and parent folders named in a pattern', async () => {
+  it('ignores links named in a pattern', async () => {
     await symlink(join(base, 'other/outside.html'), join(root, 'file-link.html'))
     await symlink(join(base, 'other'), join(root, 'folder-link'))
-    const include = ['index.html', 'file-link.html', 'folder-link/outside.html', 'folder-link/*.html', '../other/*.html', '../other/outside.html']
+    const include = ['index.html', 'file-link.html', 'folder-link/outside.html', 'folder-link/*.html']
     const result = await runScan({ path: root, include })
     expect(paths(result.issues)).toEqual(['index.html'])
+  })
+
+  it('refuses an include pattern that points outside', async () => {
+    // The tree holds the same path as the one outside, seen from its own root.
+    const outside = join(base, 'other/outside.html')
+    await write(`project/${outside}`, '<p>copy</p>')
+    for (const pattern of [outside, join(base, 'other/*.html'), '/**/outside.html', '../other/*.html', 'pages/../../other/outside.html']) {
+      await expect(runScan({ path: root, include: [pattern] })).rejects.toThrow('outside the scanned folder')
+    }
+    const braces = await runScan({ path: root, include: [`{${outside},index.html}`] })
+    expect(paths(braces.issues)).toEqual(['index.html'])
+  })
+
+  it('accepts an absolute pattern that points inside, whichever way the root is written', async () => {
+    await symlink(root, join(base, 'root-link'))
+    for (const path of [root, join(base, 'root-link')]) {
+      const one = await runScan({ path, include: [join(path, 'pages/**/*.html')] })
+      expect(paths(one.issues)).toEqual(['pages/about.html'])
+      const braces = await runScan({ path, include: [`{${join(path, 'index.html')},pages/none.html}`] })
+      expect(paths(braces.issues)).toEqual(['index.html'])
+      const without = await runScan({ path, exclude: [join(path, 'pages/**')] })
+      expect(paths(without.issues)).toEqual(['index.html'])
+    }
+  })
+
+  it('says how many links were not followed, and nothing about them', async () => {
+    const about = async () => (await runScan({ path: root })).diagnostics!.filter((d) => d.startsWith('[discovery]'))
+    expect(await about()).toEqual([])
+    await symlink(join(base, 'other/outside.html'), join(root, 'file-link.html'))
+    await symlink(join(base, 'other'), join(root, 'folder-link'))
+    await symlink(join(base, 'nowhere'), join(root, 'skipped-link'))
+    await write('project/.gitignore', 'skipped-link\n')
+    expect(await about()).toEqual(['[discovery] 2 symbolic links were not followed. To check a linked folder, scan it directly.'])
+  })
+
+  it('does not take a linked configuration file for a framework marker', async () => {
+    await write('other/nuxt.config.js', '')
+    const before = (await runScan({ path: root })).routes
+    await symlink(join(base, 'other/nuxt.config.js'), join(root, 'nuxt.config.js'))
+    expect((await runScan({ path: root })).routes).toEqual(before)
+    await rm(join(root, 'nuxt.config.js'))
+    await write('project/nuxt.config.js', '')
+    expect((await runScan({ path: root })).routes).toEqual([])
+  })
+
+  it('does not add an ignore comment through a link', async () => {
+    await symlink(join(base, 'other/outside.html'), join(root, 'file-link.html'))
+    await symlink(join(base, 'other'), join(root, 'folder-link'))
+    for (const file of ['file-link.html', 'folder-link/outside.html', '../other/outside.html']) {
+      expect(await addIgnoreFile(root, file)).toBeNull()
+      expect(await addIgnore(root, `${file}:2`)).toBeNull()
+      expect(await checkLineIgnore(root, `${file}:2`)).toBeNull()
+    }
+    expect(await readFile(join(base, 'other/outside.html'), 'utf-8')).toBe(IMG)
+    expect(await addIgnoreFile(root, join(root, 'index.html'))).not.toBeNull()
   })
 
   it('accepts a root that is itself a link', async () => {

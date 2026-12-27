@@ -16,7 +16,7 @@
 // custom Astro `srcDir` are not parsed; detection is anchored to the scanned root only
 // (monorepo sub-apps: scan the package directory).
 
-import { readFile, stat } from 'node:fs/promises'
+import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import type { RouteFramework, RouteInfo } from './types.js'
 import { DEFAULT_EXCLUDE } from './discover.js'
@@ -39,12 +39,7 @@ const PAGE_EXTENSIONS = 'js,jsx,ts,tsx'
 
 async function pathExists(rootPath: string, ...names: string[]): Promise<boolean> {
   for (const name of names) {
-    try {
-      await stat(join(rootPath, name))
-      return true
-    } catch {
-      // keep looking
-    }
+    if (await isInTree(rootPath, name)) return true
   }
   return false
 }

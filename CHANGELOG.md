@@ -19,8 +19,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Changed
 
 - **A scan stays inside the scanned folder.** Symbolic links are no longer followed, for files
-  and for folders, and an include pattern cannot reach outside. To check a linked folder, scan
-  it directly.
+  and for folders, and `diagnostics` says how many were met. An include pattern that points
+  outside the folder is an error. `equall ignore` does not add a comment through a link. To
+  check a linked folder, scan it directly.
 
 ## [0.5.0] - 2026-12-25
 
@@ -107,7 +108,7 @@ not comparable: rescan both sides of a before/after.
   comment's line). A `<` inside a comment (`//`, `/* */` and `{/* */}`) can no longer open
   an element. These false findings disappear.
 
-### Changed
+### Security
 
 - **The bundled `undici` is updated from 7.29.1 to 7.30.2.** It ships inside the package
   through `cheerio`. 7.29.1 carries eight published advisories on its HTTP, TLS and
