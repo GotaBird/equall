@@ -7,6 +7,7 @@ import { computeConformance } from './conformance/index.js'
 import { computeConfidenceFlags } from './confidence/index.js'
 import { getCriteriaForStandardLevel } from './wcag-catalog.js'
 import { fingerprint } from './utils/fingerprint.js'
+import { trimCommentEnd } from './utils/text-trim.js'
 import { isDocumentUnit } from './utils/html-extract.js'
 import { clearVueTemplateCache, vueTemplateParseFailed, vueRawTextSwallow } from './utils/vue-template.js'
 import { partitionPageLevelIssues, summarizeReclassified } from './rules/page-level.js'
@@ -365,7 +366,7 @@ export function applyIgnoreComments(
         if (prevLine.includes('equall-ignore-next-line')) {
           // Check if a specific rule-id is specified
           // Strip comment closing tokens (-->, */, */}) before matching
-          const stripped = prevLine.replace(/\s*(?:-->|\*\/\}?)\s*$/g, '')
+          const stripped = trimCommentEnd(prevLine)
           const match = stripped.match(/equall-ignore-next-line\s+([\w\-/.]+)/)
           if (match) {
             // Only ignore if rule-id matches

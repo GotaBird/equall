@@ -1,4 +1,5 @@
 import type { ConfidenceFlag, FileEntry } from '../types.js'
+import { trimTrailingNumber } from '../utils/text-trim.js'
 
 // Alt-quality confidence flags — a precision-first ADVISORY layer. It reads the raw
 // file contents for `<img>` tags with a present-but-suspect static `alt` and emits a low-confidence
@@ -15,11 +16,25 @@ const CRITERION = '1.1.1'
 // collapses alt={x}→alt="…" and strips src): static `alt="…"`/`alt='…'` only. Dynamic forms
 // (`alt={…}`, `:alt`, `v-bind:alt`) and `data-alt` don't match — the required leading whitespace
 // before `alt` excludes `:`/`-`-prefixed names.
-// Matches both the HTML `<img>` and the Next.js `<Image>` component (the common wrapper in
-// React/Astro codebases). The `\b` keeps `<imagemap>` / `<ImageGallery>` etc. from matching.
-const IMG_TAG = /<(?:img|image)\b[^>]*>/gi
 const ALT_ATTR = /(?:^|\s)alt\s*=\s*("([^"]*)"|'([^']*)')/i
 const SRC_ATTR = /(?:^|\s)src\s*=\s*("([^"]*)"|'([^']*)')/i
+
+// Every image tag, from its opening to the next `>`, left to right. One forward pass: an opening
+// with no `>` after it ends the search, since no later one can have any.
+// Matches both the HTML `<img>` and the Next.js `<Image>` component (the common wrapper in
+// React/Astro codebases). The `\b` keeps `<imagemap>` / `<ImageGallery>` etc. from matching.
+// Same as the matches of /<(?:img|image)\b[^>]*>/gi
+export function imageTags(content: string): { tag: string; index: number }[] {
+  const tags: { tag: string; index: number }[] = []
+  const opening = /<(?:img|image)\b/gi
+  for (let m = opening.exec(content); m; m = opening.exec(content)) {
+    const close = content.indexOf('>', opening.lastIndex)
+    if (close === -1) break
+    tags.push({ tag: content.slice(m.index, close + 1), index: m.index })
+    opening.lastIndex = close + 1
+  }
+  return tags
+}
 
 const IMG_EXT = /\.(jpe?g|png|gif|webp|svg|avif|bmp|ico|tiff?)$/i
 // A camera/export/placeholder filename stem + a number: DSC00423, IMG_1024, screenshot-3, photo2.
@@ -66,7 +81,7 @@ function detect(alt: string, src: string | null): Pick<ConfidenceFlag, 'signal' 
       return { signal: 'alt_equals_src', reason: 'The alt just repeats the image file name.' }
     }
   }
-  const noTrailingDigits = lower.replace(/[\s_-]*\d+$/, '')
+  const noTrailingDigits = trimTrailingNumber(lower)
   if (GENERIC_PLACEHOLDERS.has(lower) || GENERIC_PLACEHOLDERS.has(noTrailingDigits)) {
     return { signal: 'generic_placeholder', reason: 'Generic placeholder alt — describe the image instead.' }
   }
@@ -83,15 +98,16 @@ export function computeConfidenceFlags(files: FileEntry[]): ConfidenceFlag[] {
   for (const file of files) {
     if (file.type === 'other') continue
     const content = file.content
-    IMG_TAG.lastIndex = 0
-    let m: RegExpExecArray | null
-    while ((m = IMG_TAG.exec(content)) !== null) {
-      const tag = m[0]
+    // The tags come in order, so the line is counted on from the previous flag.
+    let line = 1
+    let counted = 0
+    for (const { tag, index } of imageTags(content)) {
       const alt = staticAttr(tag, ALT_ATTR)
       if (alt === null || alt.trim() === '') continue // missing / dynamic / decorative → silent
       const hit = detect(alt, staticAttr(tag, SRC_ATTR))
       if (!hit) continue
-      const line = content.slice(0, m.index).split('\n').length
+      line += content.slice(counted, index).split('\n').length - 1
+      counted = index
       flags.push({ criterion: CRITERION, signal: hit.signal, value: alt, file_path: file.path, line, reason: hit.reason, confidence: 'low' })
     }
   }

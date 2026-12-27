@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- **Faster checks of image alt texts, ignore comments and lint findings in large files.** Their
+  time now follows the size of the file. Findings, confidence flags, scores and fingerprints
+  are unchanged.
+
 ## [0.5.0] - 2026-12-25
 
 Findings silenced by a lint comment now appear in the report as ignored, with their source and
