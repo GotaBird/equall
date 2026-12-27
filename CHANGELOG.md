@@ -7,8 +7,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **`scanner_failures` and `summary.files_analysed` in the result.** The first names the scanners
+  that failed on every file they should have read, the second counts the files at least one
+  scanner analysed. When it is 0, nothing was checked and `score` says nothing about the code.
+
+### Changed
+
+- **What was not analysed no longer reads as a pass.** A criterion is `pass_automated` only when
+  a scanner that covers it analysed at least one file. `--min-score` exits `2` when no file could
+  be analysed or when a scanner failed, and the terminal report shows no score when no file could
+  be analysed. With `--fail-on`, the diff check exits `2` when a scanner fails on a changed file.
+
 ### Fixed
 
+- **One file that makes a lint rule fail no longer removes the lint findings of the others.** That
+  file is listed in `unchecked`, and the other files keep their findings. The score can go down on
+  a project where these findings were missing.
 - **Faster scans of some large files.** axe-core read the full list of an element's children
   again and again; each list is now read once. The searches for markup, lint comments, ignore
   comments and image alt texts, and the reading of the source text of lint findings, now take

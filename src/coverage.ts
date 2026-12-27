@@ -5,6 +5,7 @@ import type {
   CriterionCoverage,
   CoverageStatus,
   ReclassifiedRule,
+  UncheckedFile,
 } from './types.js'
 
 // Honest coverage (T1.3): classify every criterion the active scanners are CAPABLE of
@@ -14,17 +15,18 @@ import type {
 // - `partial` a scanner exercised it but only partially statically (e.g. contrast disabled)
 // - `manual`  capable, but no scanner with eligible files covered it here → verify another way
 //
-// The rule that fixes the dishonesty: a scanner counts only if the scan actually contained
-// files of one of its `fileTypes`. "Capable" is never reported as "tested".
+// The rule that fixes the dishonesty: a scanner counts only if it analysed at least one file,
+// i.e. the scan contained a non-empty file of one of its `fileTypes` that is not listed in
+// `unchecked` for it. "Capable" is never reported as "tested".
 // A scanner that failed outright (`failed`) exercised nothing: it never counts as having run,
 // so its criteria fall back to `manual` instead of being credited as tested.
 export function computeCoverage(
   scanners: ScannerAdapter[],
   files: FileEntry[],
   failed: ReadonlySet<string> = new Set(),
+  unchecked: readonly UncheckedFile[] = [],
 ): CoverageReport {
-  const presentTypes = new Set(files.map((f) => f.type))
-  const ran = scanners.filter((s) => !failed.has(s.name) && s.fileTypes.some((t) => presentTypes.has(t)))
+  const ran = scanners.filter((s) => !failed.has(s.name) && analysedFiles(s, files, unchecked).length > 0)
 
   // Criteria only partially testable, declared by the scanners that actually ran.
   const partialSet = new Set(ran.flatMap((s) => s.partialCriteria ?? []))
@@ -59,6 +61,16 @@ export function computeCoverage(
     counts,
     auto_criteria: criteria.filter((c) => c.status === 'auto').map((c) => c.criterion),
   }
+}
+
+// The files a scanner analysed: of a type it reads, not empty, and not reported as unchecked.
+export function analysedFiles(
+  scanner: Pick<ScannerAdapter, 'name' | 'fileTypes'>,
+  files: FileEntry[],
+  unchecked: readonly UncheckedFile[],
+): FileEntry[] {
+  const missed = new Set(unchecked.filter((u) => u.scanner === scanner.name).map((u) => u.file_path))
+  return files.filter((f) => scanner.fileTypes.includes(f.type) && f.content.trim() !== '' && !missed.has(f.path))
 }
 
 // The honest "criteria_tested" set — the criteria genuinely EXERCISED on this

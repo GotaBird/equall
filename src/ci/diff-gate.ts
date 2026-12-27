@@ -45,10 +45,19 @@ export function gatingIssues(result: DiffScanResult, failOn: Severity | null): E
   return result.new_issues.filter((i) => RANK[i.severity] >= RANK[failOn])
 }
 
-// 1 when the change introduced a counted violation at or above --fail-on, 0 otherwise.
-// Legacy debt and files that could not be statically tested never fail the check.
+// Changed files a scanner crashed on. The check cannot vouch for them, so it must not pass. A
+// file that does not parse, or in a language a scanner skips, is reported but does not block.
+export function crashedFiles(result: DiffScanResult): string[] {
+  return [...new Set((result.unchecked ?? []).filter((u) => u.reason === 'analysis_error').map((u) => u.file_path))]
+}
+
+// With --fail-on: 1 when the change introduced a counted violation at or above it, 2 when none
+// was found but a scanner crashed on a changed file, 0 otherwise. Legacy debt and files that
+// could not be statically tested never fail the check.
 export function computeDiffExitCode(result: DiffScanResult, failOn: Severity | null): number {
-  return gatingIssues(result, failOn).length > 0 ? 1 : 0
+  if (!failOn) return 0
+  if (gatingIssues(result, failOn).length > 0) return 1
+  return crashedFiles(result).length > 0 ? 2 : 0
 }
 
 // GitHub Actions workflow-command escaping (see "Workflow commands for GitHub Actions"):
@@ -111,7 +120,9 @@ export function formatStepSummary(result: DiffScanResult, base: string, failOn: 
     ? 'Report only (no `--fail-on`).'
     : gating.size > 0
       ? `**Check fails**: ${gating.size} new violation(s) at ${failOn} or above.`
-      : `**Check passes**: no new violation at ${failOn} or above. The rendered page still needs its own check.`
+      : crashedFiles(result).length > 0
+        ? `**Check could not be completed**: a scanner failed on ${crashedFiles(result).length} changed file(s), so their findings are unknown.`
+        : `**Check passes**: no new violation at ${failOn} or above. The rendered page still needs its own check.`
   const row = (i: EquallIssue, kind: string) =>
     `| ${kind} | ${i.severity} | \`${md(i.line != null ? `${i.file_path}:${i.line}` : i.file_path)}\` | ${md(i.scanner_rule_id)} | ${md(i.wcag_criteria.join(', '))} | ${md(cleanMessage(i.message))}${i.ignored ? ` (not counted, ${mdText(silencedBy(i))})` : ''} |`
   const rows = [

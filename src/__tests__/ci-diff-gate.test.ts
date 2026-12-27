@@ -84,6 +84,21 @@ describe('files a scanner could not check', () => {
   })
 })
 
+describe('a scanner that crashes on a changed file', () => {
+  const crashed = () => result({ unchecked: [{ scanner: 'eslint-jsx-a11y', file_path: 'src/Odd.tsx', reason: 'analysis_error' }] })
+
+  it('keeps the check from passing, and only when it gates', () => {
+    expect(computeDiffExitCode(crashed(), 'critical')).toBe(2)
+    expect(computeDiffExitCode(crashed(), null)).toBe(0)
+    expect(computeDiffExitCode({ ...crashed(), new_issues: [issue({ severity: 'critical' })] }, 'critical')).toBe(1)
+  })
+  it('is what the job summary says instead of a pass', () => {
+    const text = formatStepSummary(crashed(), 'origin/main', 'critical')
+    expect(text).toContain('**Check could not be completed**')
+    expect(text).not.toContain('Check passes')
+  })
+})
+
 describe('job summary', () => {
   it('lists every finding, blocking ones marked, with the verdict', () => {
     const many = Array.from({ length: 15 }, (_, n) => issue({ file_path: `src/C${n}.tsx` }))

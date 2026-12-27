@@ -225,7 +225,15 @@ export function printResult(result: ScanResult, options: PrintOptions = {}): voi
   // first without scrolling. The score (a trend indicator) sits just above the
   // Support Summary, whose bucket line is the final content line.
   const verdict = formatVerifiedSubset(result, target)
-  console.log(`  ${scoreBg(result.score)}${BOLD}${WHITE}  ${result.score}  ${RESET}  ${GRAY}${standardLabel(standard)} · score is a trend indicator${RESET}`)
+  if (result.summary.files_analysed === 0) {
+    // Nothing was checked: a score here would read as a result.
+    console.log(`  ${YELLOW}${BOLD}No score${RESET} — no file could be analysed.`)
+  } else {
+    console.log(`  ${scoreBg(result.score)}${BOLD}${WHITE}  ${result.score}  ${RESET}  ${GRAY}${standardLabel(standard)} · score is a trend indicator${RESET}`)
+  }
+  if (result.scanner_failures?.length) {
+    console.log(`  ${YELLOW}${result.scanner_failures.join(', ')} failed and checked nothing: what they would have found is missing.${RESET}`)
+  }
   console.log(`  ${verdict.failing > 0 ? RED : GRAY}${verdict.line}${RESET}`)
   console.log()
   printSupportSummary(result, target, options)

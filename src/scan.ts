@@ -2,7 +2,7 @@ import { resolve } from 'node:path'
 import { discoverFiles, fileTypeForPath, sanitizeVirtualPath } from './discover.js'
 import { getAvailableScanners } from './scanners/index.js'
 import { computeScanResult } from './scoring/score.js'
-import { computeCoverage, honestTestedCriteria } from './coverage.js'
+import { analysedFiles, computeCoverage, honestTestedCriteria } from './coverage.js'
 import { computeConformance } from './conformance/index.js'
 import { computeConfidenceFlags } from './confidence/index.js'
 import { getCriteriaForStandardLevel } from './wcag-catalog.js'
@@ -79,6 +79,8 @@ function attachEmptyReport(result: ScanResult, files: FileEntry[], scanOptions: 
   result.confidence_flags = confidenceFlags(files, diagnostics)
   result.diagnostics = diagnostics
   result.unchecked = []
+  result.scanner_failures = []
+  result.summary.files_analysed = 0
   result.summary.ignored_by_source = {}
   // Tri-state (see ScanResult.routes): absent when detection was not attempted.
   if (detection) result.routes = detection.routes
@@ -169,6 +171,13 @@ export async function runScan(options: RunScanOptions = {}): Promise<ScanResult>
       failedScanners.add(name)
     }
   }
+  // A scanner that failed outright checked nothing: list the files it should have read.
+  for (const scanner of scanners) {
+    if (!failedScanners.has(scanner.name)) continue
+    for (const file of files) {
+      if (scanner.fileTypes.includes(file.type)) unchecked.push({ scanner: scanner.name, file_path: file.path, reason: 'analysis_error' })
+    }
+  }
 
   // 4b. Vue files the template parser could not read were extracted by the first-template
   // fallback, which can miss part of the markup: never present them as fully checked.
@@ -224,7 +233,7 @@ export async function runScan(options: RunScanOptions = {}): Promise<ScanResult>
   // Computed BEFORE scoring so the genuinely-exercised set feeds the honest
   // criteria_tested + POUR n/a gating. The reclassified summary is what honestTestedCriteria
   // subtracts (page-level rules that can't be verified on a fragment).
-  const coverage = computeCoverage(scanners, files, failedScanners)
+  const coverage = computeCoverage(scanners, files, failedScanners, unchecked)
   coverage.reclassified = summarizeReclassified(reclassified)
   const exercised = honestTestedCriteria(coverage, coverage.reclassified)
 
@@ -266,11 +275,27 @@ export async function runScan(options: RunScanOptions = {}): Promise<ScanResult>
   // attached ([] when none) for a stable JSON shape.
   result.confidence_flags = confidenceFlags(files, diagnostics)
 
+  // An empty file holds nothing to check: no finding can be missing from it, so it is not
+  // `unchecked`, but it is not evidence of a pass either (see analysedFiles).
+  for (const file of files) {
+    if (file.content.trim() === '') diagnostics.push(`[scan] ${file.path} is empty: nothing to check`)
+  }
+
   // 14. Non-fatal scan warnings — returned on the result, never written to the host's stderr.
   // Scanners run in parallel and push as they go: sort for a stable output.
   result.diagnostics = [...diagnostics].sort()
   result.unchecked = [...unchecked].sort((a, b) =>
     a.file_path.localeCompare(b.file_path) || a.scanner.localeCompare(b.scanner) || a.reason.localeCompare(b.reason))
+
+  // 14b. What was really analysed, for the gates: how many files at least one scanner read, and
+  // which scanners crashed on every file they should have read.
+  const analysed = new Map(scanners.map((s) => [s.name, analysedFiles(s, files, unchecked)]))
+  result.summary.files_analysed = new Set([...analysed.values()].flat()).size
+  result.scanner_failures = scanners
+    .filter((s) => failedScanners.has(s.name)
+      || (analysed.get(s.name)!.length === 0 && unchecked.some((u) => u.scanner === s.name && u.reason === 'analysis_error')))
+    .map((s) => s.name)
+    .sort()
 
   // 15. File-based routes — the additive inventory detected in step 1b. Tri-state (see
   // ScanResult.routes): absent when detection was not attempted (in-memory input), []
