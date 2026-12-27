@@ -372,6 +372,9 @@ export class AxeScanner implements ScannerAdapter {
 // from one script compiled once, rather than by evaluating the source string.
 export async function runAxe(dom: JSDOM, runTags: string[]) {
   freezeChildLists(dom)
+  // jsdom has no layout, so nothing is ever at a point. Without this answer, axe's own fallback
+  // throws, and every rule that asks loses its findings.
+  Object.defineProperty(dom.window.Document.prototype, 'elementsFromPoint', { configurable: true, value: () => [] })
   axeScript ??= new Script(axe.source, { filename: 'axe-core.js' })
   axeScript.runInContext(dom.getInternalVMContext())
   const windowAxe = (dom.window as unknown as { axe: typeof axe }).axe
