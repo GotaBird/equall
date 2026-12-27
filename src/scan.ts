@@ -7,6 +7,7 @@ import { computeConformance } from './conformance/index.js'
 import { computeConfidenceFlags } from './confidence/index.js'
 import { getCriteriaForStandardLevel } from './wcag-catalog.js'
 import { fingerprint } from './utils/fingerprint.js'
+import { errorText } from './utils/error-text.js'
 import { trimCommentEnd } from './utils/text-trim.js'
 import { isDocumentUnit } from './utils/html-extract.js'
 import { clearVueTemplateCache, vueTemplateParseFailed, vueRawTextSwallow } from './utils/vue-template.js'
@@ -58,8 +59,7 @@ function confidenceFlags(files: FileEntry[], diagnostics: string[]): ConfidenceF
   try {
     return computeConfidenceFlags(files)
   } catch (error) {
-    const msg = error instanceof Error ? error.message : String(error)
-    diagnostics.push(`[confidence] the image alt advice could not be computed: ${msg.slice(0, 100)}`)
+    diagnostics.push(`[confidence] the image alt advice could not be computed: ${errorText(error)}`)
     return []
   }
 }
@@ -164,9 +164,8 @@ export async function runScan(options: RunScanOptions = {}): Promise<ScanResult>
         issues_found: issues.filter((i) => !isLintIgnored(i)).length,
       })
     } else {
-      const err = result.reason instanceof Error ? result.reason.message : String(result.reason)
       const name = scanners[scannerResults.indexOf(result)].name
-      diagnostics.push(`[${name}] failed and did not run: ${err.slice(0, 120)}`)
+      diagnostics.push(`[${name}] failed and did not run: ${errorText(result.reason, 120)}`)
       failedScanners.add(name)
     }
   }

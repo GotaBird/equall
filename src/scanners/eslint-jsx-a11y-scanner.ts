@@ -3,6 +3,7 @@ import jsxA11yModule from 'eslint-plugin-jsx-a11y'
 import * as tsParser from '@typescript-eslint/parser'
 import * as astroParserModule from 'astro-eslint-parser'
 import { createRequire } from 'node:module'
+import { errorText } from '../utils/error-text.js'
 import { fingerprint } from '../utils/fingerprint.js'
 import { sanitizeIgnoreReason } from '../utils/ignore-reason.js'
 import { hasInlineRuleConfig } from '../utils/js-comments.js'
@@ -312,7 +313,7 @@ export class EslintJsxA11yScanner implements ScannerAdapter {
           // on it. Never let that read as a clean file.
           if (msg.fatal) {
             context.unchecked?.push({ scanner: this.name, file_path: relativePath, reason: 'parse_error' })
-            context.diagnostics?.push(`[eslint-jsx-a11y] ${relativePath} could not be parsed and was not checked by the JSX rules: ${msg.message.slice(0, 100)}`)
+            context.diagnostics?.push(`[eslint-jsx-a11y] ${relativePath} could not be parsed and was not checked by the JSX rules: ${errorText(msg.message)}`)
             continue
           }
           allIssues.push(...toIssues(msg, relativePath, lines))
@@ -347,8 +348,7 @@ export class EslintJsxA11yScanner implements ScannerAdapter {
           try {
             [strictResult] = await strict.lintText(file.content, { filePath: file.absolute_path, warnIgnored: false })
           } catch (error) {
-            const errMsg = error instanceof Error ? error.message : String(error)
-            context.diagnostics?.push(`[eslint-jsx-a11y] ${file.path}: findings turned off by an inline lint configuration comment could not be listed: ${errMsg.slice(0, 100)}`)
+            context.diagnostics?.push(`[eslint-jsx-a11y] ${file.path}: findings turned off by an inline lint configuration comment could not be listed: ${errorText(error)}`)
             continue
           }
           if (!strictResult) continue
@@ -362,8 +362,7 @@ export class EslintJsxA11yScanner implements ScannerAdapter {
     } catch (error) {
       // The whole lint run failed: surface it as a scanner failure (runScan records it on
       // diagnostics and leaves this scanner out of the coverage it would otherwise claim).
-      const errMsg = error instanceof Error ? error.message : String(error)
-      throw new Error(`eslint-jsx-a11y: ${errMsg.slice(0, 120)}`)
+      throw new Error(`eslint-jsx-a11y: ${errorText(error, 120)}`)
     }
 
     return allIssues

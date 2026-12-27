@@ -9,6 +9,7 @@ import type {
   PourPrinciple,
   FileType,
 } from '../types.js'
+import { errorText } from '../utils/error-text.js'
 import { extractHtml } from '../utils/html-extract.js'
 
 // Resolve the bundled text-readability version
@@ -158,9 +159,8 @@ export class ReadabilityScanner implements ScannerAdapter {
           })
         }
       } catch (error) {
-        const msg = error instanceof Error ? error.message : String(error)
         context.unchecked?.push({ scanner: this.name, file_path: file.path, reason: 'analysis_error' })
-        context.diagnostics?.push(`[readability] ${file.path} could not be analysed: ${msg.slice(0, 100)}`)
+        context.diagnostics?.push(`[readability] ${file.path} could not be analysed: ${errorText(error)}`)
       }
     }
 
