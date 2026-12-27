@@ -10,6 +10,7 @@ import type {
   WcagLevel,
   FileType,
 } from '../types.js'
+import { errorText } from '../utils/error-text.js'
 import { SOURCE_OFFSET_MARKER } from '../utils/vue-template.js'
 import { extractHtml, wrapFragment, DYNAMIC_MARKER_PREFIX, COMPONENT_MARKER, FRAGMENT_PREFIX } from '../utils/html-extract.js'
 import { ComponentSource, LineIndex, domSignatureCounts, elementSignature, locateHtmlElement, type SourceLocation } from '../utils/source-location.js'
@@ -230,9 +231,8 @@ export class AxeScanner implements ScannerAdapter {
       } catch (error) {
         // Skip files that fail — never crash the whole scan, never pass silently: the file
         // was not checked by axe, and the result says so.
-        const msg = error instanceof Error ? error.message : String(error)
         context.unchecked?.push({ scanner: this.name, file_path: file.path, reason: 'analysis_error' })
-        context.diagnostics?.push(`[axe-core] ${file.path} could not be analysed and was not checked by axe: ${msg.slice(0, 100)}`)
+        context.diagnostics?.push(`[axe-core] ${file.path} could not be analysed and was not checked by axe: ${errorText(error)}`)
       }
     }
 

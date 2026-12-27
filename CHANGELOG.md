@@ -9,12 +9,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
-- **Much faster scans of large files.** axe-core read the full list of an element's children
+- **Faster scans of some large files.** axe-core read the full list of an element's children
   again and again; each list is now read once. The searches for markup, lint comments, ignore
-  comments and image alt texts now take time in proportion to the size of the file. Findings,
-  scores and fingerprints are unchanged. Some large repetitive files can still be slow to scan.
+  comments and image alt texts, and the reading of the source text of lint findings, now take
+  time in proportion to the size of the file. Findings, confidence flags, scores and
+  fingerprints are unchanged. Some very large files, Astro ones in particular, can still be
+  slow to scan.
 - **A failure in the image alt advice no longer stops the scan.** The findings and the score are
   still reported, `confidence_flags` is empty, and `diagnostics` gives the reason.
+- **Error messages in `diagnostics` are on one line**, even when the original message has
+  several.
 
 ## [0.5.0] - 2026-12-25
 
