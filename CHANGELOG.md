@@ -9,6 +9,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **Faster scans of large component files.** Finding the markup of a JSX, TSX, Vue, Svelte or
+  Astro file now takes time in proportion to its size. Findings, scores and fingerprints are
+  unchanged.
 - **Faster lint scan of large repetitive files.** Finding the inline ESLint configuration
   comments of a file now takes time in proportion to its size. Findings, scores and
   fingerprints are unchanged.
