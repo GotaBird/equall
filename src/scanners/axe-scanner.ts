@@ -284,32 +284,7 @@ export class AxeScanner implements ScannerAdapter {
         }
       }
 
-      // Run a fresh axe-core injected into THIS document's window (the injection pattern axe
-      // is designed for) rather than the module instance. axe keeps global state and resets it
-      // after every run; eslint-plugin-jsx-a11y drives the same module instance internally
-      // (autocomplete-valid), so sharing it made axe throw on any JSX with autoComplete= and
-      // left jsx-a11y reading a torn-down window. Whether the two shared one instance depended
-      // on how the engine was loaded (from source they did; the bundled build ships two
-      // copies), so tests and the published CLI disagreed. One axe per document removes axe's
-      // shared state in every build, so concurrent scans in one process do not share an axe
-      // instance (the only other process-wide state, console.error, is handled by
-      // acquireConsoleFilter).
-      // Injected through jsdom's VM context (its documented way to run code in the window),
-      // from one script compiled once, rather than by evaluating the source string.
-      axeScript ??= new Script(axe.source, { filename: 'axe-core.js' })
-      axeScript.runInContext(dom.getInternalVMContext())
-      const windowAxe = (dom.window as unknown as { axe: typeof axe }).axe
-      windowAxe.configure({ rules: AXE_RULE_OVERRIDES })
-      const results = await windowAxe.run(document.documentElement, {
-        runOnly: {
-          type: 'tag',
-          values: runTags,
-        },
-        resultTypes: ['violations'],
-        // Hand back each reported element itself (next to its selector), so locating it in
-        // the source needs no selector lookup per finding.
-        elementRef: true,
-      })
+      const results = await runAxe(dom, runTags)
 
       const issues: EquallIssue[] = []
 
@@ -379,6 +354,64 @@ export class AxeScanner implements ScannerAdapter {
       opened?.window.close()
       releaseConsoleFilter()
     }
+  }
+}
+
+// Run axe on a document that nothing edits any more. Exported for tests, not part of the API.
+//
+// A fresh axe-core is injected into THIS document's window (the injection pattern axe is
+// designed for) rather than using the module instance. axe keeps global state and resets it
+// after every run; eslint-plugin-jsx-a11y drives the same module instance internally
+// (autocomplete-valid), so sharing it made axe throw on any JSX with autoComplete= and left
+// jsx-a11y reading a torn-down window. Whether the two shared one instance depended on how the
+// engine was loaded (from source they did; the bundled build ships two copies), so tests and
+// the published CLI disagreed. One axe per document removes axe's shared state in every build,
+// so concurrent scans in one process do not share an axe instance (the only other process-wide
+// state, console.error, is handled by acquireConsoleFilter).
+// It is injected through jsdom's VM context (its documented way to run code in the window),
+// from one script compiled once, rather than by evaluating the source string.
+export async function runAxe(dom: JSDOM, runTags: string[]) {
+  freezeChildLists(dom)
+  axeScript ??= new Script(axe.source, { filename: 'axe-core.js' })
+  axeScript.runInContext(dom.getInternalVMContext())
+  const windowAxe = (dom.window as unknown as { axe: typeof axe }).axe
+  windowAxe.configure({ rules: AXE_RULE_OVERRIDES })
+  return windowAxe.run(dom.window.document.documentElement, {
+    runOnly: {
+      type: 'tag',
+      values: runTags,
+    },
+    resultTypes: ['violations'],
+    // Hand back each reported element itself (next to its selector), so locating it in
+    // the source needs no selector lookup per finding.
+    elementRef: true,
+  })
+}
+
+// Make `children` return a plain array, built once per element, in this document's window.
+// axe reads the children of an element's parent for each finding, and jsdom's live collection
+// searches the whole list by name on every property read: with many findings under one parent,
+// those reads took nearly all of the scan time. Safe only while no element is added, removed or
+// moved under a parent whose list has been read, until the last selector is used: a stale list
+// would give wrong selectors. The scanned scripts never run, and axe does not do it today;
+// axe-large-files.test.ts fails if a later axe-core does.
+function freezeChildLists(dom: JSDOM): void {
+  const lists = new WeakMap<ParentNode, readonly Element[]>()
+  for (const { prototype } of [dom.window.Element, dom.window.Document]) {
+    Object.defineProperty(prototype, 'children', {
+      configurable: true,
+      enumerable: true,
+      get(this: ParentNode): readonly Element[] {
+        let list = lists.get(this)
+        if (!list) {
+          const found: Element[] = []
+          for (let el = this.firstElementChild; el; el = el.nextElementSibling) found.push(el)
+          list = Object.freeze(found) // shared by every reader
+          lists.set(this, list)
+        }
+        return list
+      },
+    })
   }
 }
 
