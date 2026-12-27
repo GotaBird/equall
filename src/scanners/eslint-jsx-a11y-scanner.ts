@@ -1,9 +1,9 @@
 import { ESLint, type Linter } from 'eslint'
 import jsxA11yModule from 'eslint-plugin-jsx-a11y'
 import * as tsParser from '@typescript-eslint/parser'
-import * as astroParserModule from 'astro-eslint-parser'
 import { createRequire } from 'node:module'
 import { errorText } from '../utils/error-text.js'
+import { astroParser } from '../utils/parsers.js'
 import { fingerprint } from '../utils/fingerprint.js'
 import { sanitizeIgnoreReason } from '../utils/ignore-reason.js'
 import { hasInlineRuleConfig } from '../utils/js-comments.js'
@@ -18,7 +18,6 @@ import type {
 } from '../types.js'
 
 const jsxA11y = (jsxA11yModule as any).default ?? jsxA11yModule
-const astroParser = (astroParserModule as any).default ?? astroParserModule
 
 // A rule's mapping. `criteria: []` makes it a best-practice rule (not a WCAG violation).
 // `severity` overrides the ESLint-level mapping; `suggestion` and `helpUrl` replace the
@@ -269,7 +268,7 @@ export class EslintJsxA11yScanner implements ScannerAdapter {
         },
         rules: a11yRules,
         languageOptions: {
-          parser: astroParser,
+          parser: astroParser as Linter.Parser,
           parserOptions: {
             parser: tsParser.default ?? tsParser,
             extraFileExtensions: ['.astro'],

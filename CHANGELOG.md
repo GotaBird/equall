@@ -20,6 +20,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Error messages in `diagnostics` are on one line**, even when the original message has
   several.
 
+### Security
+
+- **The CLI no longer resolves optional parser modules from the working directory.** The Astro and
+  Vue parsers now only use the modules installed with them.
+
 ## [0.5.0] - 2026-12-25
 
 Findings silenced by a lint comment now appear in the report as ignored, with their source and
