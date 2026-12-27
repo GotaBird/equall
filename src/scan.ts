@@ -57,8 +57,9 @@ function buildFileEntries(inputs: FileInput[], rootPath: string): FileEntry[] {
 function confidenceFlags(files: FileEntry[], diagnostics: string[]): ConfidenceFlag[] {
   try {
     return computeConfidenceFlags(files)
-  } catch {
-    diagnostics.push('[confidence] the image alt advice could not be computed')
+  } catch (error) {
+    const msg = error instanceof Error ? error.message : String(error)
+    diagnostics.push(`[confidence] the image alt advice could not be computed: ${msg.slice(0, 100)}`)
     return []
   }
 }
