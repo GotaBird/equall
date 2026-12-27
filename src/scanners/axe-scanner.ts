@@ -296,6 +296,7 @@ export class AxeScanner implements ScannerAdapter {
       // acquireConsoleFilter).
       // Injected through jsdom's VM context (its documented way to run code in the window),
       // from one script compiled once, rather than by evaluating the source string.
+      freezeChildLists(dom)
       axeScript ??= new Script(axe.source, { filename: 'axe-core.js' })
       axeScript.runInContext(dom.getInternalVMContext())
       const windowAxe = (dom.window as unknown as { axe: typeof axe }).axe
@@ -379,6 +380,30 @@ export class AxeScanner implements ScannerAdapter {
       opened?.window.close()
       releaseConsoleFilter()
     }
+  }
+}
+
+// Make `children` return a plain array, built once per element, in this document's window.
+// axe reads the children of an element's parent for each finding, and jsdom's live collection
+// searches the whole list by name on every property read: with many findings under one parent,
+// those reads took nearly all of the scan time. Safe only because nothing changes the document
+// from here on (its scripts never run); call it after the last DOM edit.
+function freezeChildLists(dom: JSDOM): void {
+  const lists = new WeakMap<ParentNode, Element[]>()
+  for (const { prototype } of [dom.window.Element, dom.window.Document]) {
+    Object.defineProperty(prototype, 'children', {
+      configurable: true,
+      enumerable: true,
+      get(this: ParentNode): Element[] {
+        let list = lists.get(this)
+        if (!list) {
+          list = []
+          for (let el = this.firstElementChild; el; el = el.nextElementSibling) list.push(el)
+          lists.set(this, list)
+        }
+        return list
+      },
+    })
   }
 }
 
