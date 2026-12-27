@@ -9,18 +9,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
-- **Much faster scans when one parent element holds many findings.** axe-core read the whole
-  list of siblings again for each finding; it is now read once. Findings, scores and
-  fingerprints are unchanged. Other very large files can still be slow to scan.
-- **Faster checks of image alt texts, ignore comments and lint findings in large files.** Their
-  time now follows the size of the file. Findings, confidence flags, scores and fingerprints
-  are unchanged.
-- **Faster scans of large component files.** Finding the markup of a JSX, TSX, Vue, Svelte or
-  Astro file now takes time in proportion to its size. Findings, scores and fingerprints are
-  unchanged.
-- **Faster lint scan of large repetitive files.** Finding the inline ESLint configuration
-  comments of a file now takes time in proportion to its size. Findings, scores and
-  fingerprints are unchanged.
+- **Much faster scans of large files.** axe-core read the full list of an element's children
+  again and again; each list is now read once. The searches for markup, lint comments, ignore
+  comments and image alt texts now take time in proportion to the size of the file. Findings,
+  scores and fingerprints are unchanged. Some large repetitive files can still be slow to scan.
+- **A failure in the image alt advice no longer stops the scan.** The findings and the score are
+  still reported, `confidence_flags` is empty, and `diagnostics` gives the reason.
 
 ## [0.5.0] - 2026-12-25
 

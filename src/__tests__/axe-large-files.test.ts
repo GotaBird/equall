@@ -20,7 +20,7 @@ describe('axe-core on large component files', () => {
     const images = issues.filter((i) => i.scanner_rule_id === 'image-alt')
     expect(images).toHaveLength(rows)
     expect(images.every((i) => !i.review_only)).toBe(true)
-    // Takes 4 to 7 seconds depending on the machine, and well over a minute if the sibling
+    // Takes 4 to 12 seconds depending on the machine, and well over a minute if the sibling
     // list is read again for each finding. The bound sits between the two.
     expect(elapsed).toBeLessThan(35_000)
   }, 180_000)
