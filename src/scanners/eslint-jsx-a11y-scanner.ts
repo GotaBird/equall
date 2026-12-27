@@ -5,6 +5,7 @@ import * as astroParserModule from 'astro-eslint-parser'
 import { createRequire } from 'node:module'
 import { fingerprint } from '../utils/fingerprint.js'
 import { sanitizeIgnoreReason } from '../utils/ignore-reason.js'
+import { hasInlineRuleConfig } from '../utils/js-comments.js'
 import type {
   ScannerAdapter,
   ScanContext,
@@ -126,12 +127,6 @@ function extractTokenContext(content: string, msg: Linter.LintMessage): string |
   const trimmed = raw.trim()
   return trimmed ? trimmed.slice(0, 200) : null
 }
-
-
-// An inline configuration comment naming a jsx-a11y rule: `/* eslint jsx-a11y/<rule>: … */`,
-// anywhere before the comment closes (other rules' options may contain a `*`).
-// (`eslint-disable*` does not match: the word must be followed by whitespace.)
-const INLINE_RULE_CONFIG = /\/\*\s*eslint\s(?:(?!\*\/)[\s\S])*?jsx-a11y\//
 
 // Turn one ESLint message into issues (one per WCAG level it maps to). Non-jsx-a11y messages
 // yield none. `suppression` marks the issues ignored; it never changes their identity: a
@@ -337,7 +332,7 @@ export class EslintJsxA11yScanner implements ScannerAdapter {
       // from running, so what it silences is neither reported nor suppressed. Lint the files
       // that carry one a second time with inline configuration off; the findings that pass
       // adds are the silenced ones.
-      const configured = eligibleFiles.filter((f) => INLINE_RULE_CONFIG.test(f.content))
+      const configured = eligibleFiles.filter((f) => hasInlineRuleConfig(f.content))
       if (configured.length > 0) {
         const strict = new ESLint({
           overrideConfigFile: true,
