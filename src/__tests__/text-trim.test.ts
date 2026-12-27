@@ -72,6 +72,37 @@ describe('confidence flags', () => {
   })
 })
 
+describe('confidence flags on a very long alt', () => {
+  it('are still computed', () => {
+    const flags = computeConfidenceFlags([file(`<img alt="${'1'.repeat(12_000_000)}a">`), file('<img alt="deadbeef">'), file('<img alt="deadbee">')])
+    expect(flags.map((f) => f.signal)).toEqual(['gibberish', 'gibberish'])
+  })
+})
+
+describe('ignore comments that name a rule', () => {
+  const RULE = 'jsx-a11y/alt-text'
+  const at = (scanner_rule_id: string, line: number) => ({ scanner: 'eslint-jsx-a11y', scanner_rule_id, file_path: 'a.html', line }) as EquallIssue
+  const FORMS = ['// @', '/* @ */', '/* @*/', '{/* @ */}', '{/* @*/}', '<!-- @ -->', '<!-- @-->', '  <!-- @-->  \r', '\t{/* @*/}\t']
+
+  // A rule id glued to `-->` would read as `id--` if the end of the comment were not removed.
+  for (const form of FORMS) {
+    it(`silence that rule only: ${JSON.stringify(form)}`, () => {
+      const directive = form.replace('@', `equall-ignore-next-line ${RULE}`)
+      const all = [at(RULE, 2), at('jsx-a11y/anchor-is-valid', 2), at(`${RULE}--`, 2), at(RULE, 3)]
+      const { active, ignored } = applyIgnoreComments(all, [file(`${directive}\n<img>\n<img>`)])
+      expect(ignored).toEqual([{ ...all[0], ignored: true, ignore_source: 'equall-ignore' }])
+      expect(active).toEqual(all.slice(1))
+    })
+  }
+
+  it('are read per file and per line', () => {
+    const other = { ...file('<p>\n<img>'), path: 'b.html' }
+    const all = [at(RULE, 2), { ...at(RULE, 2), file_path: 'b.html' }, at(RULE, 4), at('other', 4), at(RULE, 1), at(RULE, 99)]
+    const { ignored } = applyIgnoreComments(all, [file(`// equall-ignore-next-line ${RULE}\n<img>\n// equall-ignore-next-line\n<img>`), other])
+    expect(ignored.map((i) => [i.file_path, i.scanner_rule_id, i.line])).toEqual([['a.html', RULE, 2], ['a.html', RULE, 4], ['a.html', 'other', 4]])
+  })
+})
+
 describe('text checks on large files', () => {
   it('take time in proportion to the size', () => {
     const size = 1_000_000
@@ -84,7 +115,10 @@ describe('text checks on large files', () => {
       file('<img alt="image">\n'.repeat(size / 18)),
     ])
     const { ignored } = applyIgnoreComments([issue], [file(`<!-- equall-ignore-next-line ${' '.repeat(size)}-->\n<img>`)])
+    const many = Array.from({ length: 20_000 }, () => issue)
+    const kept = applyIgnoreComments(many, [file(`${' '.repeat(size)}// equall-ignore-next-line other\n<img>`)])
     expect(performance.now() - started).toBeLessThan(3000)
     expect(ignored).toHaveLength(1)
+    expect(kept.active).toHaveLength(20_000)
   })
 })

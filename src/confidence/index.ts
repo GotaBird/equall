@@ -44,7 +44,7 @@ const FILENAME_LIKE = /^(dsc|dscn|img|imgp|pxl|mvimg|screen[\s_-]?shot|screensho
 // `logo` is deliberately absent — brand alts are usually "<Brand> logo".
 const GENERIC_PLACEHOLDERS = new Set(['untitled', 'image', 'photo', 'picture', 'graphic', 'graphics', 'spacer', 'blank', 'placeholder', 'thumbnail', 'thumb', 'img', 'icon', 'banner', 'pic'])
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
-const HEX = /^[0-9a-f]{8,}$/i
+const NOT_HEX = /[^0-9a-f]/i
 
 // Read a static double- or single-quoted attribute value from a tag string. Returns null when the
 // attribute is absent or dynamic (no static quotes) — the caller then stays silent.
@@ -63,7 +63,7 @@ function srcBasename(src: string): string {
 // (len ≥ 5), a long hex string, or a UUID. "Menu"/"Cart"/"Play"/"PDF" all have a vowel or are short.
 function isGibberish(alt: string): boolean {
   if (UUID.test(alt)) return true
-  if (HEX.test(alt)) return true
+  if (alt.length >= 8 && !NOT_HEX.test(alt)) return true
   return !/\s/.test(alt) && alt.length >= 5 && /^[a-z0-9]+$/i.test(alt) && !/[aeiouy]/i.test(alt)
 }
 
