@@ -7,12 +7,13 @@ import { computeConformance } from './conformance/index.js'
 import { computeConfidenceFlags } from './confidence/index.js'
 import { getCriteriaForStandardLevel } from './wcag-catalog.js'
 import { fingerprint } from './utils/fingerprint.js'
+import { trimCommentEnd } from './utils/text-trim.js'
 import { isDocumentUnit } from './utils/html-extract.js'
 import { clearVueTemplateCache, vueTemplateParseFailed, vueRawTextSwallow } from './utils/vue-template.js'
 import { partitionPageLevelIssues, summarizeReclassified } from './rules/page-level.js'
 import { mergeCrossEngineDuplicates } from './rules/equivalence.js'
 import { detectRoutes, type RouteDetection } from './routes.js'
-import type { ScanOptions, ScanResult, ScannerInfo, EquallIssue, IgnoreSource, WcagLevel, WcagStandard, FileEntry, UncheckedFile } from './types.js'
+import type { ConfidenceFlag, ScanOptions, ScanResult, ScannerInfo, EquallIssue, IgnoreSource, WcagLevel, WcagStandard, FileEntry, UncheckedFile } from './types.js'
 
 // A single in-memory file: code provided directly instead of read from disk (T1.1).
 export interface FileInput {
@@ -52,6 +53,16 @@ function buildFileEntries(inputs: FileInput[], rootPath: string): FileEntry[] {
   })
 }
 
+// The alt advice, or none when it cannot be computed: it must never cost the user the scan.
+function confidenceFlags(files: FileEntry[], diagnostics: string[]): ConfidenceFlag[] {
+  try {
+    return computeConfidenceFlags(files)
+  } catch {
+    diagnostics.push('[confidence] the image alt advice could not be computed')
+    return []
+  }
+}
+
 // Always-attach the report fields on the empty-scan early returns, so EVERY ScanResult carries
 // the shape the README's "Programmatic use" documents — coverage / criterion_conformance /
 // standard / confidence_flags are present, never `undefined`. No scanners ran on these paths →
@@ -64,7 +75,7 @@ function attachEmptyReport(result: ScanResult, files: FileEntry[], scanOptions: 
   result.coverage = coverage
   result.criterion_conformance = computeConformance(scanOptions.wcag_level, standard, [], coverage)
   result.standard = standard
-  result.confidence_flags = computeConfidenceFlags(files)
+  result.confidence_flags = confidenceFlags(files, diagnostics)
   result.diagnostics = diagnostics
   result.unchecked = []
   result.summary.ignored_by_source = {}
@@ -253,7 +264,7 @@ export async function runScan(options: RunScanOptions = {}): Promise<ScanResult>
   // 13. Alt-quality confidence flags — an ADVISORY over the raw file contents. Runs
   // after the score + verdicts and only reads `files`, so it cannot alter any of them. Always
   // attached ([] when none) for a stable JSON shape.
-  result.confidence_flags = computeConfidenceFlags(files)
+  result.confidence_flags = confidenceFlags(files, diagnostics)
 
   // 14. Non-fatal scan warnings — returned on the result, never written to the host's stderr.
   // Scanners run in parallel and push as they go: sort for a stable output.
@@ -315,6 +326,16 @@ export function foldOccurrences(issues: EquallIssue[]): EquallIssue[] {
   return [...deduplicateIssues(mergeCrossEngineDuplicates(rest)), ...deduplicateIssues(silenced)]
 }
 
+// An equall-ignore-next-line comment: the rule it names, or null when it covers every rule.
+type NextLineDirective = { ruleId: string | null }
+
+function nextLineDirective(line: string): NextLineDirective | null {
+  if (!line.includes('equall-ignore-next-line')) return null
+  // Strip comment closing tokens (-->, */, */}) before matching
+  const match = trimCommentEnd(line).match(/equall-ignore-next-line\s+([\w\-/.]+)/)
+  return { ruleId: match ? match[1] : null }
+}
+
 // Apply equall-ignore comments to suppress known false positives.
 // Issues with ignored: true are excluded from scoring but included in JSON output.
 // An issue a scanner already reported as ignored (a lint directive) passes through unchanged:
@@ -339,6 +360,16 @@ export function applyIgnoreComments(
     }
   }
 
+  // What each line that precedes a finding says, read once however many findings follow it.
+  const directives = new Map<string[], Map<number, NextLineDirective | null>>()
+  const directiveAt = (lines: string[], index: number): NextLineDirective | null => {
+    let known = directives.get(lines)
+    if (!known) directives.set(lines, (known = new Map()))
+    let directive = known.get(index)
+    if (directive === undefined) known.set(index, (directive = nextLineDirective(lines[index] ?? '')))
+    return directive
+  }
+
   const active: EquallIssue[] = []
   const ignored: EquallIssue[] = []
 
@@ -361,23 +392,11 @@ export function applyIgnoreComments(
     if (issue.line != null && issue.line > 1 && issue.scanner !== 'axe-core') {
       const lines = fileContentMap.get(issue.file_path)
       if (lines) {
-        const prevLine = lines[issue.line - 2] ?? '' // -2 because lines are 0-indexed in array
-        if (prevLine.includes('equall-ignore-next-line')) {
-          // Check if a specific rule-id is specified
-          // Strip comment closing tokens (-->, */, */}) before matching
-          const stripped = prevLine.replace(/\s*(?:-->|\*\/\}?)\s*$/g, '')
-          const match = stripped.match(/equall-ignore-next-line\s+([\w\-/.]+)/)
-          if (match) {
-            // Only ignore if rule-id matches
-            if (match[1] === issue.scanner_rule_id) {
-              ignored.push({ ...issue, ignored: true, ignore_source: 'equall-ignore' })
-              continue
-            }
-          } else {
-            // No rule-id = ignore all issues on that line
-            ignored.push({ ...issue, ignored: true, ignore_source: 'equall-ignore' })
-            continue
-          }
+        const directive = directiveAt(lines, issue.line - 2) // -2 because lines are 0-indexed in array
+        // No rule-id = ignore all issues on that line; otherwise only if the rule-id matches
+        if (directive && (directive.ruleId === null || directive.ruleId === issue.scanner_rule_id)) {
+          ignored.push({ ...issue, ignored: true, ignore_source: 'equall-ignore' })
+          continue
         }
       }
     }

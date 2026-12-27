@@ -5,6 +5,7 @@ import * as astroParserModule from 'astro-eslint-parser'
 import { createRequire } from 'node:module'
 import { fingerprint } from '../utils/fingerprint.js'
 import { sanitizeIgnoreReason } from '../utils/ignore-reason.js'
+import { hasInlineRuleConfig } from '../utils/js-comments.js'
 import type {
   ScannerAdapter,
   ScanContext,
@@ -103,9 +104,9 @@ const AA_CRITERIA = new Set(['1.3.5', '2.4.6', '2.4.7', '3.1.2', '3.3.2'])
 // Slice the offending source token out of the file, using the message's reported
 // span (line/column → endLine/endColumn). The text is what gives the issue a stable
 // fingerprint; the positions are only used here to find it, never stored.
-function extractTokenContext(content: string, msg: Linter.LintMessage): string | null {
+// `lines` is the file split on '\n', once for all its messages.
+function extractTokenContext(lines: string[], msg: Linter.LintMessage): string | null {
   if (!msg.line) return null
-  const lines = content.split('\n')
   if (msg.line < 1 || msg.line > lines.length) return null
 
   const startLine = msg.line
@@ -127,19 +128,13 @@ function extractTokenContext(content: string, msg: Linter.LintMessage): string |
   return trimmed ? trimmed.slice(0, 200) : null
 }
 
-
-// An inline configuration comment naming a jsx-a11y rule: `/* eslint jsx-a11y/<rule>: … */`,
-// anywhere before the comment closes (other rules' options may contain a `*`).
-// (`eslint-disable*` does not match: the word must be followed by whitespace.)
-const INLINE_RULE_CONFIG = /\/\*\s*eslint\s(?:(?!\*\/)[\s\S])*?jsx-a11y\//
-
 // Turn one ESLint message into issues (one per WCAG level it maps to). Non-jsx-a11y messages
 // yield none. `suppression` marks the issues ignored; it never changes their identity: a
 // silenced finding has the fingerprint it would have without the comment.
 function toIssues(
   msg: Linter.LintMessage | Linter.SuppressedLintMessage,
   relativePath: string,
-  content: string | undefined,
+  lines: string[] | undefined,
   suppression?: Pick<EquallIssue, 'ignored' | 'ignore_source' | 'ignore_reason'>,
 ): EquallIssue[] {
   const ruleId = msg.ruleId
@@ -153,7 +148,7 @@ function toIssues(
   // We use line/column only to *locate* the token at scan time —
   // the fingerprint hashes the token text, not its position, so a reformat
   // that moves the line keeps the identity stable.
-  const tokenContext = content != null ? extractTokenContext(content, msg) : null
+  const tokenContext = lines != null ? extractTokenContext(lines, msg) : null
 
   // Split criteria by WCAG level so each issue has a single level
   const aCriteria = criteria.filter(c => !AA_CRITERIA.has(c))
@@ -310,6 +305,7 @@ export class EslintJsxA11yScanner implements ScannerAdapter {
       for (const result of results) {
         const fileEntry = fileByPath.get(result.filePath)
         const relativePath = fileEntry?.path ?? result.filePath
+        const lines = fileEntry?.content.split('\n')
 
         for (const msg of result.messages) {
           // A fatal message (ruleId null) means the file could not be parsed, so no rule ran
@@ -319,13 +315,13 @@ export class EslintJsxA11yScanner implements ScannerAdapter {
             context.diagnostics?.push(`[eslint-jsx-a11y] ${relativePath} could not be parsed and was not checked by the JSX rules: ${msg.message.slice(0, 100)}`)
             continue
           }
-          allIssues.push(...toIssues(msg, relativePath, fileEntry?.content))
+          allIssues.push(...toIssues(msg, relativePath, lines))
         }
 
         // Findings an eslint-disable directive silenced: reported, ignored, with the reason.
         for (const msg of result.suppressedMessages ?? []) {
           const reason = sanitizeIgnoreReason(msg.suppressions?.[0]?.justification)
-          allIssues.push(...toIssues(msg, relativePath, fileEntry?.content, {
+          allIssues.push(...toIssues(msg, relativePath, lines, {
             ignored: true,
             ignore_source: 'lint-directive',
             ...(reason ? { ignore_reason: reason } : {}),
@@ -337,7 +333,7 @@ export class EslintJsxA11yScanner implements ScannerAdapter {
       // from running, so what it silences is neither reported nor suppressed. Lint the files
       // that carry one a second time with inline configuration off; the findings that pass
       // adds are the silenced ones.
-      const configured = eligibleFiles.filter((f) => INLINE_RULE_CONFIG.test(f.content))
+      const configured = eligibleFiles.filter((f) => hasInlineRuleConfig(f.content))
       if (configured.length > 0) {
         const strict = new ESLint({
           overrideConfigFile: true,
@@ -356,9 +352,10 @@ export class EslintJsxA11yScanner implements ScannerAdapter {
             continue
           }
           if (!strictResult) continue
+          const lines = file.content.split('\n')
           const strictIssues = strictResult.messages
             .filter((m) => !m.fatal)
-            .flatMap((m) => toIssues(m, file.path, file.content, { ignored: true, ignore_source: 'lint-config' }))
+            .flatMap((m) => toIssues(m, file.path, lines, { ignored: true, ignore_source: 'lint-config' }))
           allIssues.push(...silencedByConfig(strictIssues, allIssues.filter((i) => i.file_path === file.path)))
         }
       }

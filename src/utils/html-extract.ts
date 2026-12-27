@@ -1,6 +1,7 @@
 import { ONE_LEVEL_BRACE_EXPR } from './fingerprint.js'
 import { extractVueTemplate } from './vue-template.js'
 import { neutralizeCommentMarkup } from './js-comments.js'
+import { delimitedBlocks, firstTemplateContent, replaceBlocks, returnedMarkup } from './markup-scan.js'
 
 // A dynamic attribute value in attribute position: `attrName={ …expr… }`. The `=` is glued
 // to the attribute name (no surrounding space) so prose like `<p>cost = {price}</p>` is NOT
@@ -66,6 +67,12 @@ function mapJsxAttributeNames(html: string): string {
   return html.replace(/(\s)(htmlFor|httpEquiv|acceptCharset|xlinkHref)(?=\s*=)/g, (_m, ws: string, name: string) => ws + JSX_ATTR_TO_HTML[name])
 }
 
+// Remove <script> and <style> blocks: they carry no markup of the page.
+function dropScriptsAndStyles(html: string): string {
+  const noScript = replaceBlocks(html, delimitedBlocks(html, '<script', '</script>'), () => '')
+  return replaceBlocks(noScript, delimitedBlocks(noScript, '<style', '</style>'), () => '')
+}
+
 export interface ExtractOptions {
   // Leave markers on elements whose static markup is incomplete (a neutralized dynamic
   // attribute, a PascalCase component tag) so the caller can flag findings on them.
@@ -86,8 +93,8 @@ export function extractHtml(content: string, type: string, options: ExtractOptio
     // the first-template regex; the scan reports such a file as not fully checked.
     const template = extractVueTemplate(content, { prose: options.prose === true, markSource: mark })
     if (template !== null) return neutralize(template)
-    const templateMatch = content.match(/<template[^>]*>([\s\S]*?)<\/template>/)
-    return neutralize(templateMatch?.[1] ?? '')
+    const fallback = firstTemplateContent(content)
+    return neutralize(fallback ? content.slice(...fallback) : '')
   }
 
   // For JSX/TSX: extract return statement content (simplified)
@@ -97,20 +104,14 @@ export function extractHtml(content: string, type: string, options: ExtractOptio
     // comment can open an element (`// no <img src> here` would otherwise reach the HTML
     // parser as an <img>). The copy has the same offsets, and where the markup starts and
     // ends does not depend on it.
-    const returnMatch = /return\s*\(\s*([\s\S]*?)\s*\)\s*[;\n}]/d.exec(content)
-      // Try single-line return
-      ?? /return\s+(<[\s\S]*?>[\s\S]*?<\/[\s\S]*?>)/d.exec(content)
-    const span = returnMatch?.indices?.[1]
+    const span = returnedMarkup(content)
     if (!span) return neutralize('')
     return neutralize(mapJsxAttributeNames(neutralizeCommentMarkup(content, type).slice(span[0], span[1])))
   }
 
   if (type === 'svelte') {
     // Remove script and style blocks, keep the HTML template
-    return (mark ? markComponentTags(content) : content)
-      .replace(/<script[\s\S]*?<\/script>/g, '')
-      .replace(/<style[\s\S]*?<\/style>/g, '')
-      .trim()
+    return dropScriptsAndStyles(mark ? markComponentTags(content) : content).trim()
   }
 
   if (type === 'astro') {
@@ -121,13 +122,7 @@ export function extractHtml(content: string, type: string, options: ExtractOptio
     // treats unknown tags as inert custom elements and expressions as text. Dynamic
     // attribute values (class={x}, aria-selected={i === 0}) are neutralized so they don't
     // mangle the tag and produce phantom violations.
-    return neutralize(
-      content
-        .replace(/^---[\s\S]*?---\n?/, '')
-        .replace(/<script[\s\S]*?<\/script>/g, '')
-        .replace(/<style[\s\S]*?<\/style>/g, '')
-        .trim()
-    )
+    return neutralize(dropScriptsAndStyles(content.replace(/^---[\s\S]*?---\n?/, '')).trim())
   }
 
   return content
