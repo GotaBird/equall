@@ -1,7 +1,7 @@
 import { readFile, writeFile } from 'node:fs/promises'
 import { resolve } from 'node:path'
-import { globby } from 'globby'
 import { scanBuffer } from './scan.js'
+import { listTreeFiles } from './utils/tree-files.js'
 import type { EquallIssue } from './types.js'
 
 export interface IgnoreEntry {
@@ -16,14 +16,10 @@ const IGNORE_PATTERN = /equall-ignore-(next-line|file)(?:\s+(\S+))?/
 
 // Scan all project files for equall-ignore comments
 export async function findIgnores(rootPath: string): Promise<IgnoreEntry[]> {
-  const paths = await globby(
+  const paths = await listTreeFiles(
+    rootPath,
     ['**/*.{html,htm,jsx,tsx,vue,svelte,astro}'],
-    {
-      cwd: rootPath,
-      ignore: ['**/node_modules/**', '**/dist/**', '**/build/**', '**/.next/**'],
-      absolute: false,
-      gitignore: true,
-    }
+    ['**/node_modules/**', '**/dist/**', '**/build/**', '**/.next/**'],
   )
 
   const entries: IgnoreEntry[] = []

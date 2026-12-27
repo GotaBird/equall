@@ -1,7 +1,7 @@
 import { readFile } from 'node:fs/promises'
 import { resolve, extname } from 'node:path'
 import { normalize as posixNormalize } from 'node:path/posix'
-import { globby } from 'globby'
+import { listTreeFiles } from './utils/tree-files.js'
 import type { FileEntry, FileType, ScanOptions } from './types.js'
 
 // Map file extensions to our FileType
@@ -100,16 +100,11 @@ export async function discoverFiles(
     ...options.exclude_patterns,
   ]
 
-  const paths = await globby(includePatterns, {
-    cwd: rootPath,
-    ignore: excludePatterns,
-    absolute: false,
-    gitignore: true,
-  })
+  const paths = await listTreeFiles(rootPath, includePatterns, excludePatterns)
 
   const files: FileEntry[] = []
 
-  // globby returns files in filesystem-walk order, which varies between runs and machines.
+  // The files come in filesystem-walk order, which varies between runs and machines.
   // Sort so every scan of the same tree sees the same files in the same order.
   for (const relativePath of [...paths].sort()) {
     const absolutePath = resolve(rootPath, relativePath)

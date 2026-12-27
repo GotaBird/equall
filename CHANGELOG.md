@@ -16,6 +16,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **A failure in the image alt advice no longer stops the scan.** The findings and the score are
   still reported, `confidence_flags` is empty, and `diagnostics` gives the reason.
 
+### Changed
+
+- **A scan stays inside the scanned folder.** Symbolic links are no longer followed, for files
+  and for folders, and an include pattern cannot reach outside. To check a linked folder, scan
+  it directly.
+
 ## [0.5.0] - 2026-12-25
 
 Findings silenced by a lint comment now appear in the report as ignored, with their source and
@@ -101,7 +107,7 @@ not comparable: rescan both sides of a before/after.
   comment's line). A `<` inside a comment (`//`, `/* */` and `{/* */}`) can no longer open
   an element. These false findings disappear.
 
-### Security
+### Changed
 
 - **The bundled `undici` is updated from 7.29.1 to 7.30.2.** It ships inside the package
   through `cheerio`. 7.29.1 carries eight published advisories on its HTTP, TLS and

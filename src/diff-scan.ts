@@ -5,6 +5,7 @@ import { promisify } from 'node:util'
 import { scanBuffer, foldOccurrences } from './scan.js'
 import { fileTypeForPath, isDefaultExcluded } from './discover.js'
 import { isBeyondTarget } from './scoring/score.js'
+import { isInTree } from './utils/tree-files.js'
 import type { EquallIssue, UncheckedFile, WcagLevel } from './types.js'
 
 const execFileAsync = promisify(execFile)
@@ -188,6 +189,7 @@ async function workingTreeHead(cwd: string): Promise<HeadSource> {
       return [...tracked, ...untracked]
     },
     read: async (path) => {
+      if (!(await isInTree(root, path))) return null // a link: what it points to is not this file
       let content: string
       try {
         content = await readFile(join(root, path), 'utf-8')
