@@ -93,15 +93,13 @@ describe('scan exit code (integration)', () => {
     expect(runCli(['scan', join(dir, 'site'), '--min-score', '0'])).toBe(0)
   }, TIMEOUT)
 
-  it('exits 1 on an invalid --min-score', () => {
-    expect(runCli(['scan', join(dir, 'site'), '--min-score', '999'])).toBe(1)
+  it('exits 2 on an invalid --min-score', () => {
+    expect(runCli(['scan', join(dir, 'site'), '--min-score', '999'])).toBe(2)
   }, TIMEOUT)
 
   it('--json-out writes the full report to a file, identical to --json, with the exit code unchanged', () => {
     const out = join(dir, 'report.json')
-    // stdout goes to a file, not a pipe: a 20 KB JSON report through a pipe is cut at the
-    // first chunk when the child exits (asynchronous pipe writes on macOS), which is a
-    // test-harness artefact, not what the comparison is about.
+    // Reading the report through a pipe is covered in cli-output.test.ts.
     const printed = join(dir, 'printed.json')
     const fd = openSync(printed, 'w')
     try {
