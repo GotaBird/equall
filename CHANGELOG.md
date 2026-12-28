@@ -22,8 +22,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Security
 
-- **The CLI no longer resolves optional parser modules from the working directory.** The Astro and
-  Vue parsers now only use the modules installed with them.
+- **The CLI and the library no longer resolve optional parser modules from the working directory.**
+  The Astro and Vue parsers now only use the modules installed with them.
 
 ## [0.5.0] - 2026-12-25
 

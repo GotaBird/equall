@@ -1,3 +1,4 @@
+import { parserNotice } from './utils/parsers.js'
 import { resolve } from 'node:path'
 import { discoverFiles, fileTypeForPath, sanitizeVirtualPath } from './discover.js'
 import { getAvailableScanners } from './scanners/index.js'
@@ -265,6 +266,9 @@ export async function runScan(options: RunScanOptions = {}): Promise<ScanResult>
   // after the score + verdicts and only reads `files`, so it cannot alter any of them. Always
   // attached ([] when none) for a stable JSON shape.
   result.confidence_flags = confidenceFlags(files, diagnostics)
+
+  const notice = parserNotice()
+  if (notice) diagnostics.push(notice)
 
   // 14. Non-fatal scan warnings — returned on the result, never written to the host's stderr.
   // Scanners run in parallel and push as they go: sort for a stable output.
