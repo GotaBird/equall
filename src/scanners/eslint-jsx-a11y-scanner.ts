@@ -6,6 +6,7 @@ import { createRequire } from 'node:module'
 import { errorText } from '../utils/error-text.js'
 import { fingerprint } from '../utils/fingerprint.js'
 import { sanitizeIgnoreReason } from '../utils/ignore-reason.js'
+import { a11yRulesOnly } from '../utils/inline-rules.js'
 import { hasInlineRuleConfig } from '../utils/js-comments.js'
 import type {
   ScannerAdapter,
@@ -255,7 +256,7 @@ export class EslintJsxA11yScanner implements ScannerAdapter {
         },
         rules: a11yRules,
         languageOptions: {
-          parser: tsParser.default ?? tsParser,
+          parser: a11yRulesOnly(tsParser.default ?? tsParser),
           parserOptions: {
             ecmaFeatures: { jsx: true },
           },
@@ -270,7 +271,7 @@ export class EslintJsxA11yScanner implements ScannerAdapter {
         },
         rules: a11yRules,
         languageOptions: {
-          parser: astroParser,
+          parser: a11yRulesOnly(astroParser),
           parserOptions: {
             parser: tsParser.default ?? tsParser,
             extraFileExtensions: ['.astro'],

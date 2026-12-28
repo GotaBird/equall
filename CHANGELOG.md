@@ -85,6 +85,11 @@ its old fingerprint is in `merged_fingerprints`. The lint findings keep their ow
 - **A missing main landmark is reported as a best practice**, and so is a missing level-one
   heading when the page has a main landmark. axe-core could not finish these rules before.
 
+### Security
+
+- **An inline lint comment can only set the accessibility rules.** Other ESLint rules named in a
+  `/* eslint … */` comment of the scanned code no longer run during a scan.
+
 ## [0.5.0] - 2026-12-25
 
 Findings silenced by a lint comment now appear in the report as ignored, with their source and
