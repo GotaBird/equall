@@ -52,7 +52,9 @@ function parseTemplate(content: string): any | null {
   if (cache.has(content)) return cache.get(content)
   let root: any | null = null
   try {
-    const ast = vueParser.parse(content, { parser: tsParser, sourceType: 'module', ecmaVersion: 'latest' })
+    // Only with `lang="tsx"`: in plain TypeScript, `<T>value` is a type assertion.
+    const jsx = /<script\s[^>]*\blang\s*=\s*["']?[jt]sx\b/.test(content)
+    const ast = vueParser.parse(content, { parser: tsParser, sourceType: 'module', ecmaVersion: 'latest', ecmaFeatures: { jsx } })
     const body = ast?.templateBody
     // A root <template> without its end tag cannot be bounded: treat as unparseable.
     if (body?.startTag && body.endTag) root = body

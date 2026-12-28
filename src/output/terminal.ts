@@ -234,6 +234,11 @@ export function printResult(result: ScanResult, options: PrintOptions = {}): voi
   if (result.scanner_failures?.length) {
     console.log(`  ${YELLOW}${result.scanner_failures.join(', ')} failed and checked nothing: what they would have found is missing.${RESET}`)
   }
+  // Next to the score: what it does not cover.
+  const partial = new Set((result.unchecked ?? []).filter((u) => u.reason !== 'language_skipped').map((u) => u.file_path)).size
+  if (partial > 0) {
+    console.log(`  ${YELLOW}${partial} of ${result.summary.files_scanned} files could not be fully checked: findings may be missing from the score, and the verdicts cover the others.${RESET}`)
+  }
   console.log(`  ${verdict.failing > 0 ? RED : GRAY}${verdict.line}${RESET}`)
   console.log()
   printSupportSummary(result, target, options)

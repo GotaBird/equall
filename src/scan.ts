@@ -2,7 +2,7 @@ import { resolve } from 'node:path'
 import { discoverFiles, fileTypeForPath, sanitizeVirtualPath } from './discover.js'
 import { getAvailableScanners } from './scanners/index.js'
 import { computeScanResult } from './scoring/score.js'
-import { analysedFiles, computeCoverage, honestTestedCriteria } from './coverage.js'
+import { computeCoverage, honestTestedCriteria } from './coverage.js'
 import { computeConformance } from './conformance/index.js'
 import { computeConfidenceFlags } from './confidence/index.js'
 import { getCriteriaForStandardLevel } from './wcag-catalog.js'
@@ -14,7 +14,7 @@ import { clearVueTemplateCache, vueTemplateParseFailed, vueRawTextSwallow } from
 import { partitionPageLevelIssues, summarizeReclassified } from './rules/page-level.js'
 import { mergeCrossEngineDuplicates } from './rules/equivalence.js'
 import { detectRoutes, type RouteDetection } from './routes.js'
-import type { ConfidenceFlag, ScanOptions, ScanResult, ScannerInfo, EquallIssue, IgnoreSource, WcagLevel, WcagStandard, FileEntry, UncheckedFile } from './types.js'
+import type { ConfidenceFlag, ScanContext, ScanOptions, ScanResult, ScannerInfo, EquallIssue, IgnoreSource, WcagLevel, WcagStandard, FileEntry, UncheckedFile } from './types.js'
 
 // A single in-memory file: code provided directly instead of read from disk (T1.1).
 export interface FileInput {
@@ -137,7 +137,8 @@ export async function runScan(options: RunScanOptions = {}): Promise<ScanResult>
   // 3. Run all scanners in parallel
   // Scanners report what they could not analyse on the shared diagnostics list.
   const unchecked: UncheckedFile[] = []
-  const scanContext = { root_path: rootPath, files, options: scanOptions, in_memory: inMemory, diagnostics, unchecked }
+  const recorded: NonNullable<ScanContext['analysed']> = []
+  const scanContext: ScanContext = { root_path: rootPath, files, options: scanOptions, in_memory: inMemory, diagnostics, unchecked, analysed: recorded }
 
   const scannerResults = await Promise.allSettled(
     scanners.map(async (scanner) => {
@@ -178,6 +179,10 @@ export async function runScan(options: RunScanOptions = {}): Promise<ScanResult>
       if (scanner.fileTypes.includes(file.type)) unchecked.push({ scanner: scanner.name, file_path: file.path, reason: 'analysis_error' })
     }
   }
+
+  // What the others say they analysed. A file read by a fallback is both analysed and `unchecked`.
+  const analysed = recorded.filter((a) => !failedScanners.has(a.scanner))
+  const analysing = new Set(analysed.map((a) => a.scanner))
 
   // 4b. Vue files the template parser could not read were extracted by the first-template
   // fallback, which can miss part of the markup: never present them as fully checked.
@@ -233,7 +238,7 @@ export async function runScan(options: RunScanOptions = {}): Promise<ScanResult>
   // Computed BEFORE scoring so the genuinely-exercised set feeds the honest
   // criteria_tested + POUR n/a gating. The reclassified summary is what honestTestedCriteria
   // subtracts (page-level rules that can't be verified on a fragment).
-  const coverage = computeCoverage(scanners, files, failedScanners, unchecked)
+  const coverage = computeCoverage(scanners, files, failedScanners, analysing)
   coverage.reclassified = summarizeReclassified(reclassified)
   const exercised = honestTestedCriteria(coverage, coverage.reclassified)
 
@@ -276,7 +281,7 @@ export async function runScan(options: RunScanOptions = {}): Promise<ScanResult>
   result.confidence_flags = confidenceFlags(files, diagnostics)
 
   // An empty file holds nothing to check: no finding can be missing from it, so it is not
-  // `unchecked`, but it is not evidence of a pass either (see analysedFiles).
+  // `unchecked`, but no scanner counts it as analysed either.
   for (const file of files) {
     if (file.content.trim() === '') diagnostics.push(`[scan] ${file.path} is empty: nothing to check`)
   }
@@ -288,12 +293,11 @@ export async function runScan(options: RunScanOptions = {}): Promise<ScanResult>
     a.file_path.localeCompare(b.file_path) || a.scanner.localeCompare(b.scanner) || a.reason.localeCompare(b.reason))
 
   // 14b. What was really analysed, for the gates: how many files at least one scanner read, and
-  // which scanners crashed on every file they should have read.
-  const analysed = new Map(scanners.map((s) => [s.name, analysedFiles(s, files, unchecked)]))
-  result.summary.files_analysed = new Set([...analysed.values()].flat()).size
+  // which scanners could read none of theirs. A page skipped for its language is not a failure.
+  result.summary.files_analysed = new Set(analysed.map((a) => a.file_path)).size
   result.scanner_failures = scanners
     .filter((s) => failedScanners.has(s.name)
-      || (analysed.get(s.name)!.length === 0 && unchecked.some((u) => u.scanner === s.name && u.reason === 'analysis_error')))
+      || (!analysing.has(s.name) && unchecked.some((u) => u.scanner === s.name && u.reason !== 'language_skipped')))
     .map((s) => s.name)
     .sort()
 

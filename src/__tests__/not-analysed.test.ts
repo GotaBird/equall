@@ -1,10 +1,11 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
-import { execFileSync } from 'node:child_process'
+import { execFileSync, spawnSync } from 'node:child_process'
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { runDiffScan } from '../diff-scan.js'
-import { computeDiffExitCode } from '../ci/diff-gate.js'
+import { computeDiffExitCode, formatStepSummary } from '../ci/diff-gate.js'
+import { computeExitCode } from '../exit-code.js'
 import { runScan } from '../scan.js'
 import type { ScanResult } from '../types.js'
 
@@ -87,23 +88,112 @@ describe('automated passes', () => {
   })
 })
 
+describe('the files counted as analysed', () => {
+  const MARKUP = '<template><main><img src="a.png"><button></button></main></template>'
+
+  it('include a Vue file read by the fallback, whose findings are reported', async () => {
+    const r = await scan({ 'A.vue': `${MARKUP}\n<script>export default { data() { return { x: } } }</script>` })
+    expect(r.issues.map((i) => i.scanner_rule_id)).toContain('image-alt')
+    expect(r.unchecked).toContainEqual({ scanner: 'axe-core', file_path: 'A.vue', reason: 'parse_error' })
+    expect(r.summary.files_analysed).toBe(1)
+    expect(r.scanner_failures).toEqual([])
+    expect(computeExitCode(r, 0)).toBe(0)
+  })
+
+  it('include a Vue file with a TSX script, read in full', async () => {
+    const r = await scan({ 'B.vue': `<script setup lang="tsx">\nconst Icon = () => <span>i</span>\n</script>\n${MARKUP}` })
+    expect(r.issues.map((i) => i.scanner_rule_id)).toContain('image-alt')
+    expect(r.unchecked).toEqual([])
+    expect(r.summary.files_analysed).toBe(1)
+  })
+
+  it('include a Vue file with a type assertion in its TypeScript', async () => {
+    const r = await scan({ 'C.vue': `<script setup lang="ts">\nconst a = <string>b\n</script>\n${MARKUP}` })
+    expect(r.unchecked).toEqual([])
+  })
+
+  it('leave out a Vue file without a template', async () => {
+    const r = await scan({ 'S.vue': '<script>export default {}</script>' })
+    expect(r.summary.files_analysed).toBe(0)
+    expect(passed(r)).toEqual([])
+    expect(r.conformance_level).toBe('None')
+    expect(r.scanner_failures).toEqual([])
+    expect(computeExitCode(r, 0)).toBe(2)
+  })
+})
+
+describe('a scanner that could not parse any of its files', () => {
+  const broken = 'export const Broken = () => { return (<a onClick={) }'
+
+  it('is named as failed, and the score gate does not pass', async () => {
+    const r = await scan({ 'A.tsx': broken, 'B.tsx': broken, 'ok.html': '<p>ok</p>' })
+    expect(r.scanner_failures).toEqual(['eslint-jsx-a11y'])
+    expect(computeExitCode(r, 0)).toBe(2)
+  })
+
+  it('is not named when it only skipped pages in another language', async () => {
+    const r = await scan({ 'fr.html': `<html lang="fr"><body><p>${'Bonjour tout le monde. '.repeat(20)}</p></body></html>` })
+    expect(r.unchecked).toContainEqual({ scanner: 'readability', file_path: 'fr.html', reason: 'language_skipped' })
+    expect(r.scanner_failures).toEqual([])
+  })
+})
+
+describe('the command line', () => {
+  let dir: string
+  const cli = (...args: string[]) => spawnSync(process.execPath, ['--import', 'tsx', join(process.cwd(), 'src/cli.ts'), 'scan', dir, ...args], { encoding: 'utf-8' })
+  beforeAll(() => {
+    dir = mkdtempSync(join(tmpdir(), 'equall-odd-cli-'))
+    writeFileSync(join(dir, 'Odd1.tsx'), ODD)
+    writeFileSync(join(dir, 'Odd2.tsx'), ODD)
+  })
+  afterAll(() => rmSync(dir, { recursive: true, force: true }))
+
+  it('exits 2 with a score gate when a scanner failed, and says so next to the score', () => {
+    const r = cli('--min-score', '1')
+    expect(r.status).toBe(2)
+    expect(r.stdout).toContain('eslint-jsx-a11y failed and checked nothing')
+    expect(r.stdout).toContain('2 of 2 files could not be fully checked')
+    expect(cli().status).toBe(0)
+  }, 60_000)
+
+  it('says next to the score how many files could not be checked when the gate passes', () => {
+    writeFileSync(join(dir, 'Ok.tsx'), 'export const Ok = () => { return (<p>ok</p>) }\n')
+    const r = cli('--min-score', '1')
+    expect(r.status).toBe(0)
+    expect(r.stdout).toMatch(/score is a trend indicator.*\n.*2 of 3 files could not be fully checked/)
+  }, 60_000)
+})
+
 describe('the diff check', () => {
   let dir: string
   const git = (...args: string[]) => execFileSync('git', args, { cwd: dir, stdio: 'pipe' })
+  const commit = (content: string) => { writeFileSync(join(dir, 'A.tsx'), content); git('add', '-A'); git('commit', '-q', '-m', 'x') }
+  const change = async (before: string, after: string) => {
+    commit(before)
+    commit(after)
+    return runDiffScan({ base: 'HEAD~1', cwd: dir })
+  }
+  const OK = 'export const A = () => { return (<p>ok</p>) }\n'
   beforeAll(() => {
     dir = mkdtempSync(join(tmpdir(), 'equall-odd-diff-'))
     git('init', '-q', '-b', 'main')
     git('config', 'user.email', 'test@example.com'); git('config', 'user.name', 'Test'); git('config', 'commit.gpgsign', 'false')
-    writeFileSync(join(dir, 'A.tsx'), 'export const A = () => { return (<p>ok</p>) }\n')
-    git('add', '-A'); git('commit', '-q', '-m', 'base')
-    writeFileSync(join(dir, 'A.tsx'), ODD)
-    git('add', '-A'); git('commit', '-q', '-m', 'change')
   })
   afterAll(() => rmSync(dir, { recursive: true, force: true }))
 
-  it('does not pass when a scanner crashed on the changed file', async () => {
-    const r = await runDiffScan({ base: 'HEAD~1', cwd: dir })
+  it('does not pass when the change makes a scanner crash, and says findings may be missing', async () => {
+    const r = await change(OK, ODD + BAD)
     expect(r.unchecked).toContainEqual({ scanner: 'eslint-jsx-a11y', file_path: 'A.tsx', reason: 'analysis_error' })
+    expect(r.unchecked_legacy).toEqual([])
     expect(computeDiffExitCode(r, 'minor')).toBe(2)
+    expect(formatStepSummary(r, 'main', 'minor')).toContain('Findings in them could not be evaluated')
+  }, 60_000)
+
+  it('passes, with a warning, when the scanner already crashed on the base version', async () => {
+    const r = await change(ODD, ODD + '// edited\n')
+    expect(r.unchecked).toHaveLength(1)
+    expect(r.unchecked_legacy).toEqual(r.unchecked)
+    expect(computeDiffExitCode(r, 'minor')).toBe(0)
+    expect(formatStepSummary(r, 'main', 'minor')).toContain('1 changed file(s) could not be fully checked')
   }, 60_000)
 })

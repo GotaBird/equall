@@ -1,4 +1,4 @@
-import type { EquallIssue, Severity } from '../types.js'
+import type { EquallIssue, Severity, UncheckedFile } from '../types.js'
 import type { DiffScanResult } from '../diff-scan.js'
 import { cleanMessage } from '../output/terminal.js'
 import { formatDiffGuardrail } from '../diff-scan.js'
@@ -45,14 +45,29 @@ export function gatingIssues(result: DiffScanResult, failOn: Severity | null): E
   return result.new_issues.filter((i) => RANK[i.severity] >= RANK[failOn])
 }
 
-// Changed files a scanner crashed on. The check cannot vouch for them, so it must not pass. A
-// file that does not parse, or in a language a scanner skips, is reported but does not block.
+// Changed files the change made a scanner crash on. The check cannot vouch for them, so it must
+// not pass. A crash the base version already had is existing debt: reported, never blocking, like
+// a file that does not parse or is in a language a scanner skips.
 export function crashedFiles(result: DiffScanResult): string[] {
-  return [...new Set((result.unchecked ?? []).filter((u) => u.reason === 'analysis_error').map((u) => u.file_path))]
+  const legacy = result.unchecked_legacy ?? []
+  const before = (u: UncheckedFile) => legacy.some((l) => l.scanner === u.scanner && l.file_path === u.file_path && l.reason === u.reason)
+  return [...new Set((result.unchecked ?? []).filter((u) => u.reason === 'analysis_error' && !before(u)).map((u) => u.file_path))]
+}
+
+// Why the check could not be completed.
+export function crashText(result: DiffScanResult): string {
+  const files = crashedFiles(result)
+  return `a scanner failed on ${files.length} changed file(s) (${files.slice(0, 3).join(', ')}${files.length > 3 ? ', …' : ''}). Findings in them could not be evaluated: there may be new violations.`
+}
+
+// What a passing check must add when changed files were not fully checked ('' when none).
+export function uncheckedText(result: DiffScanResult): string {
+  const n = new Set((result.unchecked ?? []).filter((u) => u.reason !== 'language_skipped').map((u) => u.file_path)).size
+  return n > 0 ? ` ${n} changed file(s) could not be fully checked: this result covers the others.` : ''
 }
 
 // With --fail-on: 1 when the change introduced a counted violation at or above it, 2 when none
-// was found but a scanner crashed on a changed file, 0 otherwise. Legacy debt and files that
+// was found but the change made a scanner crash on a file, 0 otherwise. Legacy debt and files that
 // could not be statically tested never fail the check.
 export function computeDiffExitCode(result: DiffScanResult, failOn: Severity | null): number {
   if (!failOn) return 0
@@ -121,8 +136,8 @@ export function formatStepSummary(result: DiffScanResult, base: string, failOn: 
     : gating.size > 0
       ? `**Check fails**: ${gating.size} new violation(s) at ${failOn} or above.`
       : crashedFiles(result).length > 0
-        ? `**Check could not be completed**: a scanner failed on ${crashedFiles(result).length} changed file(s), so their findings are unknown.`
-        : `**Check passes**: no new violation at ${failOn} or above. The rendered page still needs its own check.`
+        ? `**Check could not be completed**: ${mdText(crashText(result))}`
+        : `**Check passes**: no new violation at ${failOn} or above.${uncheckedText(result)} The rendered page still needs its own check.`
   const row = (i: EquallIssue, kind: string) =>
     `| ${kind} | ${i.severity} | \`${md(i.line != null ? `${i.file_path}:${i.line}` : i.file_path)}\` | ${md(i.scanner_rule_id)} | ${md(i.wcag_criteria.join(', '))} | ${md(cleanMessage(i.message))}${i.ignored ? ` (not counted, ${mdText(silencedBy(i))})` : ''} |`
   const rows = [

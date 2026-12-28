@@ -310,6 +310,9 @@ export class EslintJsxA11yScanner implements ScannerAdapter {
         const fileEntry = fileByPath.get(result.filePath)
         const relativePath = fileEntry?.path ?? result.filePath
         const lines = fileEntry?.content.split('\n')
+        if (fileEntry?.content.trim() && !result.messages.some((m) => m.fatal)) {
+          context.analysed?.push({ scanner: this.name, file_path: relativePath })
+        }
 
         for (const msg of result.messages) {
           // A fatal message (ruleId null) means the file could not be parsed, so no rule ran
@@ -372,14 +375,19 @@ export class EslintJsxA11yScanner implements ScannerAdapter {
   }
 }
 
-// Lint files one at a time. A file a rule throws on is reported as not checked and the others
+const LINT_BATCH = 16
+
+// Lint files one by one, a few at a time. A file a rule throws on is reported as not checked and the others
 // keep their findings. When no file could be linted, the scanner itself failed: rethrow.
 async function lintEach(
   files: FileEntry[],
   context: ScanContext,
   lint: (file: FileEntry) => Promise<ESLint.LintResult[]>,
 ): Promise<ESLint.LintResult[]> {
-  const settled = await Promise.allSettled(files.map(lint))
+  const settled: PromiseSettledResult<ESLint.LintResult[]>[] = []
+  for (let i = 0; i < files.length; i += LINT_BATCH) {
+    settled.push(...await Promise.allSettled(files.slice(i, i + LINT_BATCH).map(lint)))
+  }
   const failures = settled.flatMap((s, i) => (s.status === 'rejected' ? [{ file: files[i], error: s.reason as unknown }] : []))
   if (failures.length > 0 && failures.length === files.length) throw failures[0].error
   for (const { file, error } of failures) {

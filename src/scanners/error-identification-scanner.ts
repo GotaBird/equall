@@ -58,6 +58,7 @@ export class ErrorIdentificationScanner implements ScannerAdapter {
             })
           }
         })
+        context.analysed?.push({ scanner: this.name, file_path: file.path })
       } catch (error) {
         context.unchecked?.push({ scanner: this.name, file_path: file.path, reason: 'analysis_error' })
         context.diagnostics?.push(`[error-identification] ${file.path} could not be analysed: ${errorText(error)}`)

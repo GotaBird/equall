@@ -173,6 +173,8 @@ export interface ScanContext {
                                       // returns them on ScanResult.diagnostics; scanners
                                       // never write to stderr themselves.
   unchecked?: UncheckedFile[]         // the same cases, structured (see ScanResult.unchecked)
+  analysed?: { scanner: string; file_path: string }[] // where a scanner records each file it
+                                      // analysed: only those count as evidence of a pass
 }
 
 // A file a scanner could not check. Its findings from that scanner are unknown, so a consumer

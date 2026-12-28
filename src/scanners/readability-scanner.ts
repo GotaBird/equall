@@ -87,6 +87,9 @@ export class ReadabilityScanner implements ScannerAdapter {
           continue
         }
 
+        // Read, even when it turns out to hold too little text to grade.
+        context.analysed?.push({ scanner: this.name, file_path: file.path })
+
         $(BLOCK_TAGS_SELECTOR).each(function() {
           $(this).prepend(' ')
           $(this).append(' ')

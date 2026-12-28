@@ -114,7 +114,7 @@ modified and staged files are read as they are, untracked files count as added (
 
 Exit codes: `0` no new violation at the threshold, `1` the change introduced one, `2` the check
 could not run or be completed (invalid option, base not found, shallow clone, a scanner that
-failed on a changed file).
+failed on a file because of the change).
 
 ## Programmatic use
 
@@ -144,9 +144,9 @@ carries the text a lint directive gives after `--`. `summary.ignored_count` coun
 ignored issue and `summary.ignored_by_source` splits it by source. A merged issue lists the fingerprint it absorbed in
 `merged_fingerprints`. The result also says what could not be checked: `unchecked` lists
 `{ scanner, file_path, reason }` per file, and `diagnostics` carries the same in plain text.
-`scanner_failures` names a scanner that failed on every file it should have read, and
+`scanner_failures` names a scanner that could read none of the files it should have read, and
 `summary.files_analysed` counts the files at least one scanner analysed: when it is 0, nothing
-was checked and `score` says nothing about the code.
+was checked and `score`, which keeps its value, says nothing about the code.
 
 ```typescript
 import { scanBuffer, runDiffScan } from 'equall-cli'
