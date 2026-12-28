@@ -103,6 +103,10 @@ its old fingerprint is in `merged_fingerprints`. The lint findings keep their ow
 - **File names and other text from the scanned project are printed as plain text.** Control characters
   show as an escape in the terminal report and the CI log, and a file name stays a file name in the
   job summary. The JSON report still carries the exact values.
+- **An inline lint comment can only turn the accessibility rules on or off, or change their
+  severity.** Other ESLint rules named in a `/* eslint … */` comment of the scanned code no longer
+  run during a scan, and the options such a comment gives to an accessibility rule are ignored. A
+  finding that those options used to hide is reported again.
 
 ## [0.5.0] - 2026-12-25
 
