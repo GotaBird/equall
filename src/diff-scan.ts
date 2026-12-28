@@ -5,9 +5,9 @@ import { promisify } from 'node:util'
 import { scanBuffer, foldOccurrences } from './scan.js'
 import { fileTypeForPath, isDefaultExcluded } from './discover.js'
 import { isBeyondTarget } from './scoring/score.js'
+import { gitProgram } from './utils/git-path.js'
 import type { EquallIssue, UncheckedFile, WcagLevel } from './types.js'
 
-import { gitProgram } from './utils/git-path.js'
 const execFileAsync = promisify(execFile)
 
 // File types the engine can statically assess. A changed file outside this set is
