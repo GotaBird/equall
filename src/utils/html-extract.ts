@@ -1,6 +1,7 @@
 import { ONE_LEVEL_BRACE_EXPR } from './fingerprint.js'
 import { extractVueTemplate } from './vue-template.js'
 import { neutralizeCommentMarkup } from './js-comments.js'
+import { closeHidingElements } from './self-closing.js'
 import { delimitedBlocks, firstTemplateContent, replaceBlocks, returnedMarkup } from './markup-scan.js'
 
 // A dynamic attribute value in attribute position: `attrName={ …expr… }`. The `=` is glued
@@ -106,12 +107,12 @@ export function extractHtml(content: string, type: string, options: ExtractOptio
     // ends does not depend on it.
     const span = returnedMarkup(content)
     if (!span) return neutralize('')
-    return neutralize(mapJsxAttributeNames(neutralizeCommentMarkup(content, type).slice(span[0], span[1])))
+    return closeHidingElements(neutralize(mapJsxAttributeNames(neutralizeCommentMarkup(content, type).slice(span[0], span[1]))))
   }
 
   if (type === 'svelte') {
     // Remove script and style blocks, keep the HTML template
-    return dropScriptsAndStyles(mark ? markComponentTags(content) : content).trim()
+    return closeHidingElements(dropScriptsAndStyles(mark ? markComponentTags(content) : content).trim())
   }
 
   if (type === 'astro') {
@@ -122,7 +123,7 @@ export function extractHtml(content: string, type: string, options: ExtractOptio
     // treats unknown tags as inert custom elements and expressions as text. Dynamic
     // attribute values (class={x}, aria-selected={i === 0}) are neutralized so they don't
     // mangle the tag and produce phantom violations.
-    return neutralize(dropScriptsAndStyles(content.replace(/^---[\s\S]*?---\n?/, '')).trim())
+    return closeHidingElements(neutralize(dropScriptsAndStyles(content.replace(/^---[\s\S]*?---\n?/, '')).trim()))
   }
 
   return content

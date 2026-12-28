@@ -19,6 +19,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   still reported, `confidence_flags` is empty, and `diagnostics` gives the reason.
 - **Error messages in `diagnostics` are on one line**, even when the original message has
   several.
+- **A button or a link with a hidden icon before its text is no longer reported without a name**
+  in JSX, TSX, Svelte and Astro files, as in `<button><Icon aria-hidden="true" /> Save</button>`.
+  What follows such an icon is checked again, so findings can also appear, such as an empty button
+  after it. The score can go up or down. Findings whose markup contains such an icon get a new fingerprint.
 - **Findings are no longer lost on a page with an open dialog.** In HTML, Vue and Svelte files,
   an open `<dialog>` made most axe-core rules fail without a word, and the page could score 100.
   JSX and Astro files lost part of their findings. A page in this case can now score lower.
