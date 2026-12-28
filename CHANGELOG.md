@@ -55,6 +55,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   alike.
 - **A JSX or TSX file that cannot be parsed is listed in `unchecked`** for axe-core too, since
   only part of its markup may have been read.
+- **Any command-line error exits `2`, as documented, instead of `1`.** This covers an unknown command,
+  `equall` without a command, an unknown option of `equall scan` or `equall ignore`, and an invalid
+  value of `--level`, `--standard` or `--min-score`.
 - **A scan stays inside the scanned folder.** Symbolic links are no longer followed, for files
   and for folders, and `diagnostics` says how many were met. An include pattern that points
   outside the folder is an error. `equall ignore` does not add a comment through a link. To
@@ -64,14 +67,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 that tracks issues by fingerprint will see some findings of axe-core in JSX and TSX files, mostly
 those to review, leave or get a new fingerprint: the ones whose markup was cut or misread
 before. The others keep theirs. When a finding of axe-core is matched with one of the lint rules,
-its old fingerprint is in `merged_fingerprints`. The lint findings keep their own.
+its old fingerprint is in `merged_fingerprints`. The lint findings keep their own. A CI job that
+reads the exit code gets `2` instead of `1` when an option is invalid.
 
 ### Fixed
 
-- **`--no-readability` also applies with `--diff`.** The option was ignored there. `runDiffScan`
-  accepts `disableScanners`, as `runScan` does.
+- **`--no-readability` also applies with `--diff`.** The option was ignored there, so
+  reading-level findings no longer appear with both options. `runDiffScan` accepts
+  `disableScanners`, as `runScan` does.
 - **The diff report counts each file that was not checked once.** It used to count it once per
   scanner.
+- **`--json` is no longer cut when another program reads it.** Through a pipe, a report over 64 KB
+  could stop in the middle, with exit code `0`.
+- **An empty `--min-score` is an error.** `--min-score ""`, as with a CI variable that is not set,
+  counted as 0, so the gate always passed.
 - **One file that makes a lint rule fail no longer removes the lint findings of the others.** That
   file is listed in `unchecked`, and the other files keep their findings. The score can go down on
   a project where these findings were missing.

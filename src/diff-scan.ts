@@ -66,7 +66,7 @@ export interface DiffScanResult {
     new_ignored_count?: number         // always set by runDiffScan
     not_testable_count: number
     excluded_count: number
-    unchecked_count: number
+    unchecked_count: number            // entries of `unchecked`: one per scanner and file, not one per file
   }
 }
 

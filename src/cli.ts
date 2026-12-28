@@ -16,10 +16,25 @@ import { SEVERITIES, isSeverity, resolveBaseRef, computeDiffExitCode, formatAnno
 import { ENGINE_VERSION } from './engine-version.js'
 import type { ScanResult, Severity, WcagLevel, WcagStandard } from './types.js'
 
+// Exit once everything written so far has reached its reader. Writes to a pipe are asynchronous:
+// `process.exit` alone drops what is still waiting, so a long `--json` report would be cut.
+function finish(code: number): Promise<never> {
+  return new Promise(() => {
+    process.stdout.write('', () => process.stderr.write('', () => process.exit(code)))
+  })
+}
+
+// The reader may stop early (`| head`): that is its choice, not an error of the scan.
+process.stdout.on('error', (error: NodeJS.ErrnoException) => {
+  if (error.code !== 'EPIPE') throw error
+})
+
 const program = new Command()
 
 program
   .name('equall')
+  // A usage error (unknown option, missing value) exits 2, like every check that could not run.
+  .exitOverride((error) => process.exit(error.exitCode === 0 ? 0 : 2))
   .description('WCAG accessibility scanner for HTML, JSX, TSX, Vue, Svelte & Astro files')
   .version(ENGINE_VERSION)
 
@@ -65,21 +80,22 @@ Supported files: .html .htm .jsx .tsx .vue .svelte .astro
     const level = opts.level.toUpperCase() as WcagLevel
     if (!['A', 'AA', 'AAA'].includes(level)) {
       console.error(`Invalid level "${opts.level}". Use A, AA, or AAA.`)
-      process.exit(1)
+      process.exit(2)
     }
 
     const standard = (opts.standard ?? 'wcag22').toLowerCase() as WcagStandard
     if (!['wcag22', 'wcag21'].includes(standard)) {
       console.error(`Invalid standard "${opts.standard}". Use wcag22 or wcag21.`)
-      process.exit(1)
+      process.exit(2)
     }
 
     let minScore: number | null = null
     if (opts.minScore !== undefined) {
-      minScore = Number(opts.minScore)
+      // An empty value (an unset CI variable) must not read as 0, which no score is below.
+      minScore = opts.minScore.trim() === '' ? NaN : Number(opts.minScore)
       if (!Number.isFinite(minScore) || minScore < 0 || minScore > 100) {
         console.error(`Invalid --min-score "${opts.minScore}". Use a number between 0 and 100.`)
-        process.exit(1)
+        process.exit(2)
       }
     }
 
@@ -132,8 +148,8 @@ Supported files: .html .htm .jsx .tsx .vue .svelte .astro
           console.log('\n  No scannable files found (.html, .htm, .jsx, .tsx, .vue, .svelte, .astro)')
           console.log('  Check the path or use --include to specify patterns.\n')
         }
-        if (opts.jsonOut !== undefined) writeJsonOut(opts.jsonOut, result)
-        exitWithGate(result, minScore)
+        if (opts.jsonOut !== undefined) await writeJsonOut(opts.jsonOut, result)
+        await exitWithGate(result, minScore)
       }
 
       if (opts.json) {
@@ -142,11 +158,11 @@ Supported files: .html .htm .jsx .tsx .vue .svelte .astro
       } else {
         printResult(result, { showIgnored: opts.showIgnored, verbose: opts.verbose, all: opts.all, showManual: opts.showManual, showReview: opts.showReview, targetLevel: level, standard, color: shouldUseColor({ flag: opts.color }) })
       }
-      if (opts.jsonOut !== undefined) writeJsonOut(opts.jsonOut, result)
+      if (opts.jsonOut !== undefined) await writeJsonOut(opts.jsonOut, result)
 
       // A scan that ran successfully exits 0. The score gate is opt-in (--min-score)
       // so interactive runs never look like a failure and CI can choose its threshold.
-      exitWithGate(result, minScore)
+      await exitWithGate(result, minScore)
     } catch (error) {
       spinner?.stop()
       const msg = error instanceof Error ? error.message : String(error)
@@ -270,21 +286,21 @@ function checkJsonOutPath(file: string): void {
   }
 }
 
-function writeJsonOut(file: string, data: unknown): void {
+async function writeJsonOut(file: string, data: unknown): Promise<void> {
   try {
     writeFileSync(file, JSON.stringify(data, null, 2) + '\n')
   } catch (error) {
     const msg = error instanceof Error ? error.message : String(error)
     console.error(`\n  Error: could not write ${file}: ${msg}\n`)
-    process.exit(2)
+    await finish(2)
   }
 }
 
 // Apply the score gate, and say why when it could not be applied (exit 2).
-function exitWithGate(result: ScanResult, minScore: number | null): never {
+function exitWithGate(result: ScanResult, minScore: number | null): Promise<never> {
   const code = computeExitCode(result, minScore)
   if (code === 2) console.error(`\n  Error: --min-score could not be checked: ${incompleteScanReason(result)}\n`)
-  process.exit(code)
+  return finish(code)
 }
 
 // `scan --diff`: report only what a change introduced, and gate on it with --fail-on.
@@ -340,8 +356,8 @@ async function runDiffCommand(
     // The file is for a later step (an upload, a report): the same JSON --json prints, written
     // next to the normal output instead of replacing it. After the summary, so a write failure
     // (exit 2) still leaves the reviewer the summary to read. Never a silent pass.
-    if (opts.jsonOut !== undefined) writeJsonOut(opts.jsonOut, result)
-    process.exit(computeDiffExitCode(result, failOn))
+    if (opts.jsonOut !== undefined) await writeJsonOut(opts.jsonOut, result)
+    await finish(computeDiffExitCode(result, failOn))
   } catch (error) {
     spinner?.stop()
     fail(error instanceof Error ? error.message : String(error))
