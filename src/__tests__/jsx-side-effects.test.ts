@@ -59,7 +59,20 @@ describe('an element that closes itself last in its parent', () => {
   })
 })
 
+describe('an element that closes itself last in a link', () => {
+  it('is closed, so the link does not take in what follows', async () => {
+    const r = await scan('const A = () => <main><a href="/"><div className="x" /></a><p>Text</p></main>')
+    expect(r.issues.find((i) => i.scanner_rule_id === 'link-name')!.html_snippet).toBe('<a href="/"><div classname="x"></div></a>')
+  })
+})
+
 describe('the same id in two components', () => {
+  it('is for review too when the label is held in a variable', async () => {
+    const r = await scan('const A = () => {\n  const label = <label htmlFor="email">Email</label>\n  return <form>{label}<input id="email" /></form>\n}')
+    expect(review(r)).toContainEqual(['label', 3])
+    expect(counted(r)).toEqual([])
+  })
+
   it('does not name a field: the finding is for review, since both can be on the page', async () => {
     const r = await scan('const A = () => <input id="email" />\nconst B = () => <label htmlFor="email">Email</label>')
     expect(counted(r)).toEqual([])

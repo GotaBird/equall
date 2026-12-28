@@ -21,7 +21,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   The field is reported for review, since the two components may be used together.
 - **An issue seen by both the lint rules and axe-core is counted once, also when the file has
   several.** The two findings are matched by their line. Before, they were only matched when each
-  side had one in the file.
+  side had one in the file. The score can go up where an issue was counted twice.
 - **Findings of axe-core in JSX and TSX files have their line**, also when several elements are
   alike.
 - **A JSX or TSX file that cannot be parsed is listed in `unchecked`** for axe-core too, since
@@ -30,7 +30,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 **Before upgrading**, expect new findings on React projects, and a lower score on some. A consumer
 that tracks issues by fingerprint will see some findings of axe-core in JSX and TSX files, mostly
 those to review, leave or get a new fingerprint: the ones whose markup was cut or misread
-before. The others keep theirs. Findings of the lint rules are not affected.
+before. The others keep theirs. When a finding of axe-core is matched with one of the lint rules,
+its old fingerprint is in `merged_fingerprints`. The lint findings keep their own.
 
 ### Fixed
 
