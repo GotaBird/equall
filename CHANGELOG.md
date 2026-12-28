@@ -23,6 +23,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   in JSX, TSX, Svelte and Astro files, as in `<button><Icon aria-hidden="true" /> Save</button>`.
   What follows such an icon is checked again, so findings can also appear, such as an empty button
   after it. The score can go up or down. Findings whose markup contains such an icon get a new fingerprint.
+- **Findings are no longer lost on a page with an open dialog.** In HTML, Vue and Svelte files,
+  an open `<dialog>` made most axe-core rules fail without a word, and the page could score 100.
+  JSX and Astro files lost part of their findings. A page in this case can now score lower.
+- **Focusable content inside `aria-hidden="true"` is shown for review** (`aria-hidden-focus`, WCAG
+  4.1.2). It is not counted, because a stylesheet may hide that content, and stylesheets are not
+  loaded.
+- **A missing main landmark is reported as a best practice**, and so is a missing level-one
+  heading when the page has a main landmark. axe-core could not finish these rules before.
 
 ## [0.5.0] - 2026-12-25
 
