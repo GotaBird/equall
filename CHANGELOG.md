@@ -7,146 +7,163 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.6.0] - 2026-12-29
+
+axe-core now reads all the markup of JSX and TSX files, and the report lists the files that could
+not be fully checked. The formula of the score is the same (`score_model` stays 3), but the findings
+change, so some scores do too.
+
+**Before upgrading**
+
+- **A CI job that passed can now exit `2`.** `--min-score` exits `2` when no file could be analysed,
+  when a scanner failed on every file it should have read, or when its value is empty.
+  `--diff --fail-on` exits `2` when the change makes a scanner crash on a file (see Known
+  limitations for Astro). Any command-line error exits `2` instead of `1`.
+- **Findings and scores change on JSX, TSX and Astro code.** The score can go down, because findings
+  that were missed are now reported, or up, because two lint rules no longer count and a label
+  counts once. Scores can also move on pages with an open `<dialog>`. The list of findings to
+  review, which are never counted, gets longer.
+- **Options set in an inline lint comment are ignored.** Such a comment can still turn an
+  accessibility rule on or off, or change its severity. A finding that its options hid is reported
+  again.
+- **Files reached through a symbolic link are no longer scanned.** To check a linked folder, scan it
+  directly.
+- **Fewer criteria read `Supports (automated)`.** 3.3.2 no longer does, and a criterion does not
+  when a scanner that covers it left a file unchecked. `conformance_level` can then read `None`
+  instead of `AA`. Read the list of `unchecked` files with the verdicts.
+- **If you track issues by fingerprint**, most counted findings keep theirs. Some axe-core findings,
+  mostly those to review, disappear or get a new fingerprint: in JSX and TSX files, those whose
+  markup was cut or misread; in JSX, TSX, Svelte and Astro files, those whose markup holds a hidden
+  icon written as a self-closing tag. An axe-core finding matched with a lint finding is dropped,
+  and its fingerprint is listed in the lint finding's `merged_fingerprints`. So is the 3.3.2
+  fingerprint of a label tied to no field.
+- **A `^0.5.0` range does not include 0.6.0.** Raise the range to `^0.6.0` to upgrade. A job that
+  runs `npx equall-cli` without a version runs 0.4.0 today. It gets 0.6.0, with the changes of
+  0.5.0, when `latest` points to 0.6.0. To choose when, name a version, as in
+  `npx equall-cli@0.4.0`. A job on `equall-cli@next`, or on an open range such as `>=0.5.0`, gets it
+  as soon as it is published.
+
 ### Added
 
-- **`scanner_failures` and `summary.files_analysed` in the result.** The first names the scanners
-  that crashed on, or could not parse, every file they should have read. The second counts the
-  files at least one scanner analysed. When it is 0, nothing was checked: `score` keeps its value
-  in the JSON (100 when there is no finding), so read `files_analysed` before using it.
-- **`unchecked_legacy` in the diff result** lists the files of `unchecked` where the same scanner
-  already failed on the base version.
+- **The JSON result tells a clean result from one where nothing was checked.**
+  `summary.files_analysed` counts the files at least one scanner analysed. `scanner_failures` names
+  the scanners that crashed on, or could not parse, every file they should have read. When
+  `files_analysed` is 0, `score` in the JSON keeps its value (100 when there is no finding), so read
+  `files_analysed` before using it.
+- **The diff result separates files that already failed before the change.** `unchecked_legacy`
+  lists the files of `unchecked` where the same scanner already failed on the base version.
 
 ### Changed
 
-- **What was not analysed no longer reads as a pass.** A scanner that analysed no file supports no
-  criterion. A folder with nothing to scan, or with only empty files, no longer reads as conformant,
-  and the terminal report shows no score for it. When some files could not be fully checked, their
-  number is printed next to the score.
-- **Exit code `2` now also means that the check could not be evaluated.** It used to mean a usage or
-  tool error only. `--min-score` exits `2` when no file could be analysed, when a scanner failed, or
-  when the only files with markup cannot be parsed. `--fail-on` exits `2` when the change makes a
-  scanner fail on a file. A failure that the base version already had is a warning and does not
-  block. In CI, a job that runs `--min-score` on a package without any UI file used to pass and now
-  exits `2`: remove the option there.
-- **`unchecked` also lists every file of a scanner that failed outright**, and a file that cannot be
-  read, for example without the permission. Such a file used to be left out without a word. Its
-  `reason` is the new value `read_error`. It does not block `--min-score` as long as another file
-  was analysed, nor `--fail-on`.
-- **A component file without markup does not count as analysed.** Hooks and helpers in `.tsx` files
-  give the scanners nothing to check, so a package that only has these gets no score, and
-  `--min-score` exits `2` there.
-- **A Vue file whose template is not written in HTML is listed as `language_skipped`** in
-  `unchecked`, instead of `parse_error`. It is still counted among the files that could not be
-  fully checked, but the scan did not fail: the score and `--min-score` still apply to the others.
-  The criteria that needed this file no longer read `Supports (automated)`.
-- **axe-core now reads all the markup of a JSX or TSX file.** It used to read only the first
-  `return ( … )`, up to the first closing parenthesis that ends a line or a block. Arrow
-  functions without a `return`, components after a helper, and everything after a handler, a
-  condition or a list could be left out. New findings can appear, and the score can go down
-  without a change in your code. `score_model` stays 3: the formula is the same.
-- **The list of findings to review gets longer** on JSX and TSX files, for the same reason. They
-  are not counted. Findings in an element given in an attribute, as in
-  `<Route element={<main>…</main>} />`, are always to review.
-- **A label and a field with the same id in two components of one file are no longer linked.**
-  The field is reported for review, since the two components may be used together.
-- **An issue seen by both the lint rules and axe-core is counted once, also when the file has
-  several.** The two findings are matched by their line. Before, they were only matched when each
-  side had one in the file. The score can go up where an issue was counted twice.
-- **Findings of axe-core in JSX and TSX files have their line**, also when several elements are
-  alike.
-- **A JSX or TSX file that cannot be parsed is listed in `unchecked`** for axe-core too, since
-  only part of its markup may have been read.
-- **Any command-line error exits `2`, as documented, instead of `1`.** This covers an unknown command,
-  `equall` without a command, an unknown option of `equall scan` or `equall ignore`, and an invalid
-  value of `--level`, `--standard` or `--min-score`.
-- **A scan stays inside the scanned folder.** Symbolic links are no longer followed, for files
-  and for folders, and `diagnostics` says how many were met. An include pattern that points
-  outside the folder is an error. `equall ignore` does not add a comment through a link. To
-  check a linked folder, scan it directly.
-- **A criterion no longer reads `Supports (automated)` when a file was left unchecked.** If a scanner
-  that covers the criterion could not check one of the files, the verdict is `Not evaluated`, and
-  its reason points to `unchecked`. This also holds when another scanner covers the criterion and
-  read every file. In the JSON result, `coverage` marks these criteria `partial`,
-  `summary.criteria_tested` is shorter, and `conformance_level` reads `None` when no criterion is
-  left fully tested. Failures and the score do not change. `--verbose` and `--show-manual` say
-  which criteria are concerned.
-- **Two lint rules no longer count as WCAG failures: `no-autofocus` and `prefer-tag-over-role`.** WCAG
-  allows both practices. Like `no-redundant-roles`, they are now minor best practices: listed as
-  advice, outside the score and the verdicts, and without effect on `--fail-on`. Their
-  fingerprints do not change.
+- **Breaking: exit code `2` now also means that the check could not be evaluated.** It used to mean
+  a usage or tool error only. `--min-score` exits `2` when no file could be analysed, or when a
+  scanner crashed on, or could not parse, every file it should have read. Remove the option from
+  jobs on packages without UI files, or with only hooks and helpers in `.tsx` files: they used to
+  pass.
+- **Breaking: `--fail-on` exits `2` when the change makes a scanner crash on a file.** A crash that
+  the base version already had, or a file that cannot be parsed or read, is only a warning.
+- **Any command-line error exits `2` instead of `1`.** This covers an unknown command, `equall`
+  without a command, an unknown option of `equall scan` or `equall ignore`, and an invalid value of
+  `--level`, `--standard` or `--min-score`.
+- **A scanner that analysed nothing no longer counts as a pass.** A scanner that analysed no file
+  supports no criterion. For a folder with nothing to scan, or with only empty files,
+  `conformance_level` reads `None`, and the terminal report shows no score. When some files could
+  not be fully checked, their number is printed next to the score. A component file without markup,
+  such as a hook, does not count as analysed.
+- **axe-core reads all the markup of a JSX or TSX file.** It used to read only the first
+  `return ( … )`, and not always to its end. Arrow functions without a `return`, components after a
+  helper, and everything after a handler, a condition or a list could be left out. Findings of
+  axe-core in an element given in an attribute, as in `<Route element={<main>…</main>} />`, are
+  always listed for review.
+- **A label and a field with the same id in two components of one file are no longer linked.** The
+  field is listed for review.
+- **A finding reported by both engines counts once, however many the file has.** The two findings
+  are matched by their line, and both stay when the match is not certain. Before, they were only
+  matched when each side had one in the file. The score can go up where a finding was counted twice.
+- **The result lists more of what was not read.** `unchecked` now has every file of a scanner that
+  failed outright, a file that cannot be read, for example without the permission (its `reason` is
+  the new value `read_error`), and a JSX or TSX file that cannot be parsed, for axe-core too. A Vue
+  file whose template is not written in HTML is listed as `language_skipped` instead of
+  `parse_error`. The score and `--min-score` still apply to the other files.
+- **Focusable content inside `aria-hidden="true"` is listed for review** (`aria-hidden-focus`, WCAG
+  4.1.2). It is not counted, since stylesheets are not loaded.
+- **A missing main landmark is reported as a best practice**, and so is a missing level-one heading
+  when the page has a main landmark. axe-core could not finish these rules before.
+- **A scan stays inside the scanned folder.** Symbolic links are no longer followed, for files and
+  for folders, and `diagnostics` says how many were met. An include pattern that points outside the
+  folder is an error. `equall ignore` does not add a comment through a link. To check a linked
+  folder, scan it directly.
+- **Two lint rules no longer count as WCAG failures: `no-autofocus` and `prefer-tag-over-role`.**
+  Like `no-redundant-roles`, they are now minor best practices: listed as advice, outside the score
+  and the verdicts, and without effect on `--fail-on`. Their fingerprints do not change.
 - **A label tied to no field is one finding instead of two.** `label-has-associated-control` counts
   against 1.3.1 only. The finding keeps its fingerprint, and lists the one of the former 3.3.2
   finding in `merged_fingerprints`.
-- **3.3.2 Labels or Instructions reads `Not evaluated` unless a finding fails it.** The automated
-  checks cannot tell that a field lacks a label or instructions for this criterion, so they no
-  longer support it. A field without a name still fails 4.1.2.
-
-**Before upgrading**, expect the findings and the score of a React or Astro project to change with
-the same code. The score can go down, because axe-core reads markup it used to miss, or up, because
-two lint rules no longer count and a label counts once. Fewer criteria read `Supports (automated)`:
-3.3.2 no longer does, and one unchecked file is enough to remove it from the criteria that needed
-this file. `conformance_level` can then read `None` instead of `AA`. A consumer that tracks issues
-by fingerprint will see some findings of axe-core in JSX and TSX files, mostly those to review,
-leave or get a new fingerprint: the ones whose markup was cut or misread before. The others keep
-theirs. When a finding of axe-core is matched with one of the lint rules, its old fingerprint is in
-`merged_fingerprints`. The lint findings keep their own, except the second finding of a label, as
-said above. A CI job that reads the exit code gets `2` instead of `1` when an option is invalid.
+- **3.3.2 Labels or Instructions reads `Not evaluated` unless a finding fails it.** A field without
+  a name still fails 4.1.2.
+- **A criterion no longer reads `Supports (automated)` when a file was left unchecked.** If a
+  scanner that covers the criterion could not check one of the files, the verdict is
+  `Not evaluated`, and its reason points to `unchecked`. This also holds when another scanner covers
+  the criterion and read every file, unless the first scanner failed on every file: it is then left
+  out, and `scanner_failures` names it.
+- **In the JSON result, `coverage` marks these criteria `partial`.** `summary.criteria_tested` is
+  shorter, and `conformance_level` reads `None` when no criterion is left fully tested. Failures and
+  the score do not change. `--verbose` and `--show-manual` say which criteria are concerned. A
+  criterion that already fails is no longer listed by `--show-manual`.
 
 ### Fixed
 
 - **axe-core reads some files it used to stop on**, such as a component with type arguments, as in
   `<Select<Item> items={items} />`. The file was listed in `unchecked` without any finding of
   axe-core, so new findings can appear.
-- **`--no-readability` also applies with `--diff`.** The option was ignored there, so
-  reading-level findings no longer appear with both options. `runDiffScan` accepts
-  `disableScanners`, as `runScan` does.
+- **`--no-readability` also applies with `--diff`.** The option was ignored there, so reading-level
+  findings no longer appear with both options. `runDiffScan` accepts `disableScanners`, as `runScan`
+  does.
 - **The diff report counts each file that was not checked once.** It used to count it once per
   scanner.
 - **`--json` is no longer cut when another program reads it.** Through a pipe, a report over 64 KB
   could stop in the middle, with exit code `0`.
 - **An empty `--min-score` is an error.** `--min-score ""`, as with a CI variable that is not set,
-  counted as 0, so the gate always passed.
+  counted as 0, so the gate always passed. It now exits `2`.
+- **Findings are no longer lost on a page with an open dialog.** In HTML, Vue and Svelte files, an
+  open `<dialog>` made most axe-core rules fail without a word, and the page could score 100. JSX
+  and Astro files lost part of their findings.
+- **A button or a link with a hidden icon before its text is no longer reported without a name** in
+  JSX, TSX, Svelte and Astro files, as in `<button><Icon aria-hidden="true" /> Save</button>`. What
+  follows such an icon is checked again, so findings can also appear, such as an empty button after
+  it. The score can go up or down.
 - **One file that makes a lint rule fail no longer removes the lint findings of the others.** That
-  file is listed in `unchecked`, and the other files keep their findings. The score can go down on
-  a project where these findings were missing.
+  file is listed in `unchecked`, and the other files keep their findings.
+- **Findings of axe-core in JSX and TSX files have their line**, also when several elements are
+  alike.
 - **Vue files with a `lang="tsx"` or `lang="jsx"` script are read in full**, and no longer listed in
   `unchecked`.
-- **Faster scans of some large files.** axe-core built a selector for each finding, which read the
-  full list of an element's children again and again; it no longer builds one. The searches for
-  markup, lint comments, ignore comments and image alt texts, and the reading of the source text
-  of lint findings, now take time in proportion to the size of the file. This changes no finding,
-  confidence flag, score or fingerprint. Some very large files, Astro ones in particular, can
-  still be slow to scan.
+- **Faster scans of large files with many findings, comments or images.** The time these steps take
+  now grows in proportion to the size of the file. This alone changes no finding. Some very large
+  files, Astro ones in particular, can still be slow, and a JSX or TSX file can take longer than
+  before because all of its markup is read.
 - **A failure in the image alt advice no longer stops the scan.** The findings and the score are
   still reported, `confidence_flags` is empty, and `diagnostics` gives the reason.
-- **Error messages in `diagnostics` are on one line**, even when the original message has
-  several.
-- **A button or a link with a hidden icon before its text is no longer reported without a name**
-  in JSX, TSX, Svelte and Astro files, as in `<button><Icon aria-hidden="true" /> Save</button>`.
-  What follows such an icon is checked again, so findings can also appear, such as an empty button
-  after it. The score can go up or down. Findings whose markup contains such an icon get a new fingerprint.
-- **Findings are no longer lost on a page with an open dialog.** In HTML, Vue and Svelte files,
-  an open `<dialog>` made most axe-core rules fail without a word, and the page could score 100.
-  JSX and Astro files lost part of their findings. A page in this case can now score lower.
-- **Focusable content inside `aria-hidden="true"` is shown for review** (`aria-hidden-focus`, WCAG
-  4.1.2). It is not counted, because a stylesheet may hide that content, and stylesheets are not
-  loaded.
-- **A missing main landmark is reported as a best practice**, and so is a missing level-one
-  heading when the page has a main landmark. axe-core could not finish these rules before.
+- **Error messages in `diagnostics` are on one line**, even when the original message has several.
+
+### Known limitations
+
+- **The lint rules cannot check an Astro file with a shorthand attribute, as in
+  `<Card {title} />`.** axe-core still reads it. The file is listed in `unchecked` as
+  `analysis_error`, so `--diff --fail-on` exits `2` when the change adds such a file, or adds the
+  attribute to a file. `--min-score` exits `2` when the lint rules can check no other file. Write
+  the attribute in full, as in `<Card title={title} />`.
 
 ### Security
 
-- **The CLI and the library no longer resolve optional parser modules from the working directory.**
-  The Astro and Vue parsers now only use the modules installed with them.
-- **File names and other text from the scanned project are printed as plain text.** Control characters
-  show as an escape in the terminal report and the CI log, and a file name stays a file name in the
-  job summary. The JSON report still carries the exact values.
+- **The Astro and Vue parsers only load the modules installed with `equall-cli`.**
+- **Text from the scanned project is printed as plain text.** Control characters in file names and
+  messages show as escapes in the terminal report, the CI log and the job summary. The JSON report
+  keeps the exact values.
 - **An inline lint comment can only turn the accessibility rules on or off, or change their
-  severity.** Other ESLint rules named in a `/* eslint … */` comment of the scanned code no longer
-  run during a scan, and the options such a comment gives to an accessibility rule are ignored. A
-  finding that those options used to hide is reported again.
-- **On Windows, `--diff` only runs the `git` found in the `PATH`.** The scanned folder is no longer
-  part of the lookup.
+  severity.** Other ESLint rules named in such a comment do not run, and the options it gives to an
+  accessibility rule are ignored.
+- **On Windows, `--diff` only runs the `git` found in the `PATH`.**
 
 ## [0.5.0] - 2026-12-25
 
