@@ -7,21 +7,87 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-### Fixed
+### Added
 
-- **Much faster scans of large files.** axe-core read the full list of an element's children
-  again and again; each list is now read once. The searches for markup, lint comments, ignore
-  comments and image alt texts now take time in proportion to the size of the file. Findings,
-  scores and fingerprints are unchanged. Some large repetitive files can still be slow to scan.
-- **A failure in the image alt advice no longer stops the scan.** The findings and the score are
-  still reported, `confidence_flags` is empty, and `diagnostics` gives the reason.
+- **`scanner_failures` and `summary.files_analysed` in the result.** The first names the scanners
+  that crashed on, or could not parse, every file they should have read. The second counts the
+  files at least one scanner analysed. When it is 0, nothing was checked: `score` keeps its value
+  in the JSON (100 when there is no finding), so read `files_analysed` before using it.
+- **`unchecked_legacy` in the diff result** lists the files of `unchecked` where the same scanner
+  already failed on the base version.
 
 ### Changed
 
+- **What was not analysed no longer reads as a pass.** A criterion is `pass_automated` only when
+  a scanner that covers it analysed at least one file. A folder with nothing to scan, or with only
+  empty files, no longer reads as conformant, and the terminal report shows no score for it. When
+  some files could not be fully checked, their number is printed next to the score.
+- **Exit code `2` now also means that the check could not be evaluated.** It used to mean a usage or
+  tool error only. `--min-score` exits `2` when no file could be analysed or when a scanner failed,
+  and `--fail-on` when the change makes a scanner fail on a file. A failure that the base version
+  already had is a warning and does not block. In CI, a job that runs `--min-score` on a package
+  without any UI file used to pass and now exits `2`: remove the option there.
+- **`unchecked` also lists every file of a scanner that failed outright.**
+- **A Vue file whose template is not written in HTML is listed as `language_skipped`** in
+  `unchecked`, instead of `parse_error`. It is still counted among the files that could not be
+  fully checked, but it is not a failure: the score and `--min-score` still apply to the others.
+- **axe-core now reads all the markup of a JSX or TSX file.** It used to read only the first
+  `return ( … )`, up to the first closing parenthesis that ends a line or a block. Arrow
+  functions without a `return`, components after a helper, and everything after a handler, a
+  condition or a list could be left out. New findings can appear, and the score can go down
+  without a change in your code. `score_model` stays 3: the formula is the same.
+- **The list of findings to review gets longer** on JSX and TSX files, for the same reason. They
+  are not counted. Findings in an element given in an attribute, as in
+  `<Route element={<main>…</main>} />`, are always to review.
+- **A label and a field with the same id in two components of one file are no longer linked.**
+  The field is reported for review, since the two components may be used together.
+- **An issue seen by both the lint rules and axe-core is counted once, also when the file has
+  several.** The two findings are matched by their line. Before, they were only matched when each
+  side had one in the file. The score can go up where an issue was counted twice.
+- **Findings of axe-core in JSX and TSX files have their line**, also when several elements are
+  alike.
+- **A JSX or TSX file that cannot be parsed is listed in `unchecked`** for axe-core too, since
+  only part of its markup may have been read.
 - **A scan stays inside the scanned folder.** Symbolic links are no longer followed, for files
   and for folders, and `diagnostics` says how many were met. An include pattern that points
   outside the folder is an error. `equall ignore` does not add a comment through a link. To
   check a linked folder, scan it directly.
+
+**Before upgrading**, expect new findings on React projects, and a lower score on some. A consumer
+that tracks issues by fingerprint will see some findings of axe-core in JSX and TSX files, mostly
+those to review, leave or get a new fingerprint: the ones whose markup was cut or misread
+before. The others keep theirs. When a finding of axe-core is matched with one of the lint rules,
+its old fingerprint is in `merged_fingerprints`. The lint findings keep their own.
+
+### Fixed
+
+- **One file that makes a lint rule fail no longer removes the lint findings of the others.** That
+  file is listed in `unchecked`, and the other files keep their findings. The score can go down on
+  a project where these findings were missing.
+- **Vue files with a `lang="tsx"` or `lang="jsx"` script are read in full**, and no longer listed in
+  `unchecked`.
+- **Faster scans of some large files.** axe-core read the full list of an element's children
+  again and again; each list is now read once. The searches for markup, lint comments, ignore
+  comments and image alt texts, and the reading of the source text of lint findings, now take
+  time in proportion to the size of the file. This changes no finding, confidence flag, score or
+  fingerprint. Some very large files, Astro ones in particular, can still be
+  slow to scan.
+- **A failure in the image alt advice no longer stops the scan.** The findings and the score are
+  still reported, `confidence_flags` is empty, and `diagnostics` gives the reason.
+- **Error messages in `diagnostics` are on one line**, even when the original message has
+  several.
+- **A button or a link with a hidden icon before its text is no longer reported without a name**
+  in JSX, TSX, Svelte and Astro files, as in `<button><Icon aria-hidden="true" /> Save</button>`.
+  What follows such an icon is checked again, so findings can also appear, such as an empty button
+  after it. The score can go up or down. Findings whose markup contains such an icon get a new fingerprint.
+- **Findings are no longer lost on a page with an open dialog.** In HTML, Vue and Svelte files,
+  an open `<dialog>` made most axe-core rules fail without a word, and the page could score 100.
+  JSX and Astro files lost part of their findings. A page in this case can now score lower.
+- **Focusable content inside `aria-hidden="true"` is shown for review** (`aria-hidden-focus`, WCAG
+  4.1.2). It is not counted, because a stylesheet may hide that content, and stylesheets are not
+  loaded.
+- **A missing main landmark is reported as a best practice**, and so is a missing level-one
+  heading when the page has a main landmark. axe-core could not finish these rules before.
 
 ## [0.5.0] - 2026-12-25
 

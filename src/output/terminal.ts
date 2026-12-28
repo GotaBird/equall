@@ -1,5 +1,6 @@
 import type { ScanResult, EquallIssue, Severity, WcagLevel, WcagStandard, ConformanceVerdict } from '../types.js'
 import { getCriteriaForStandardLevel, getCriterion } from '../wcag-catalog.js'
+import { countNotFullyChecked } from '../coverage.js'
 import { isBeyondTarget } from '../scoring/score.js'
 import { sanitizeIgnoreReason } from '../utils/ignore-reason.js'
 import { BOLD, GRAY, RESET, RED, YELLOW, GREEN, CYAN, WHITE, BG_RED, BG_YELLOW, BG_GREEN, setColorEnabled } from './color.js'
@@ -225,7 +226,20 @@ export function printResult(result: ScanResult, options: PrintOptions = {}): voi
   // first without scrolling. The score (a trend indicator) sits just above the
   // Support Summary, whose bucket line is the final content line.
   const verdict = formatVerifiedSubset(result, target)
-  console.log(`  ${scoreBg(result.score)}${BOLD}${WHITE}  ${result.score}  ${RESET}  ${GRAY}${standardLabel(standard)} · score is a trend indicator${RESET}`)
+  if (result.summary.files_analysed === 0) {
+    // Nothing was checked: a score here would read as a result.
+    console.log(`  ${YELLOW}${BOLD}No score${RESET} — no file could be analysed.`)
+  } else {
+    console.log(`  ${scoreBg(result.score)}${BOLD}${WHITE}  ${result.score}  ${RESET}  ${GRAY}${standardLabel(standard)} · score is a trend indicator${RESET}`)
+  }
+  if (result.scanner_failures?.length) {
+    console.log(`  ${YELLOW}${result.scanner_failures.join(', ')} failed and checked nothing: what they would have found is missing.${RESET}`)
+  }
+  // Next to the score: what it does not cover.
+  const partial = countNotFullyChecked(result.unchecked)
+  if (partial > 0) {
+    console.log(`  ${YELLOW}${partial} of ${result.summary.files_scanned} files could not be fully checked: findings may be missing from the score and from the verdicts.${RESET}`)
+  }
   console.log(`  ${verdict.failing > 0 ? RED : GRAY}${verdict.line}${RESET}`)
   console.log()
   printSupportSummary(result, target, options)

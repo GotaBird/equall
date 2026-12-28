@@ -198,7 +198,8 @@ describe('extractHtml on jsx/tsx', () => {
   it('a tag named in a comment does not reach the markup; the comment text stays', () => {
     const html = extractHtml(DOT('// a CSS dot, no image resource to put in an <img src>'), 'tsx')
     expect(html).not.toContain('<img')
-    expect(html).toContain('no image resource to put in an  img src>')
+    const inside = extractHtml('const A = () => (<p>{/* no <img src> here */}ok</p>)', 'tsx')
+    expect(inside).toBe('<p>{/* no  img src> here */}ok</p>')
     expect(html).toContain('<span')
     expect(html).toContain('role="img"')
   })
@@ -222,13 +223,12 @@ describe('extractHtml on jsx/tsx', () => {
     expect(map).toContain('<input type="text" />')
     expect(map.endsWith('</ul>')).toBe(true)
 
-    // Known limit, unchanged: a commented-out `return (` above the real one is still the
-    // region the extraction picks. Its tag no longer becomes an element.
+    // A commented-out `return (` above the real one is not markup.
     const commentedReturn = extractHtml(
       `export function C() {\n  // old: return (<Spinner />)\n  return (\n    <main>\n      <input type="text" />\n    </main>\n  )\n}\n`,
       'tsx'
     )
-    expect(commentedReturn).toBe(' Spinner />')
+    expect(commentedReturn).toBe('<main>\n      <input type="text" />\n    </main>')
   })
 })
 
@@ -329,10 +329,8 @@ describe('scan: comments do not hide or move real findings', () => {
   }, 30000)
 
   // Seven shapes where a comment sits next to the parentheses the extraction relies on.
-  // Each must give exactly what it gave before comments were neutralized: the same finding
-  // with the same line and fingerprint, or, for the four the extraction has never read
-  // fully (known limits, unchanged here), still no finding.
-  const BOUNDARY_CASES: { name: string; source: string; expected: [line: number, fingerprint: string] | null }[] = [
+  // Each must give the finding, on its line, with a fingerprint that never changes.
+  const BOUNDARY_CASES: { name: string; source: string; expected: [line: number, fingerprint: string] }[] = [
     {
       name: 'a trailing comment inside an inline handler',
       source: `export function A({ x }: { x: number }) {
@@ -383,7 +381,7 @@ describe('scan: comments do not hide or move real findings', () => {
       expected: [7, 'dc99e89b9642500a'],
     },
     {
-      name: 'a line comment after the closing parenthesis of the return (known limit)',
+      name: 'a line comment after the closing parenthesis of the return',
       source: `export function B() {
   return (
     <div>
@@ -392,10 +390,10 @@ describe('scan: comments do not hide or move real findings', () => {
   ) // end of B
 }
 `,
-      expected: null,
+      expected: [4, 'b19541fd7f52a7ff'],
     },
     {
-      name: 'a parenthesis inside a JSX comment that ends on the next line (known limit)',
+      name: 'a parenthesis inside a JSX comment that ends on the next line',
       source: `export function C() {
   return (
     <div>
@@ -406,10 +404,10 @@ describe('scan: comments do not hide or move real findings', () => {
   )
 }
 `,
-      expected: null,
+      expected: [6, '066dd7f0b4037757'],
     },
     {
-      name: 'a parenthesis inside a line comment between attributes (known limit)',
+      name: 'a parenthesis inside a line comment between attributes',
       source: `export function C2() {
   return (
     <div
@@ -421,10 +419,10 @@ describe('scan: comments do not hide or move real findings', () => {
   )
 }
 `,
-      expected: null,
+      expected: [7, '69537453d157c6f6'],
     },
     {
-      name: 'a commented-out return above the real one (known limit)',
+      name: 'a commented-out return above the real one',
       source: `export function G({ a }: { a: boolean }) {
   // old: return (<Spinner />)
   return (
@@ -434,7 +432,7 @@ describe('scan: comments do not hide or move real findings', () => {
   )
 }
 `,
-      expected: null,
+      expected: [5, '2606070b0cab1058'],
     },
   ]
 
@@ -443,7 +441,7 @@ describe('scan: comments do not hide or move real findings', () => {
     it(`boundary unchanged: ${name}`, async () => {
       const result = await scanBuffer(source, `src/${FILE_NAMES[index]}.tsx`)
       const found = result.issues.filter((i) => i.scanner === 'axe-core').map((i) => [i.scanner_rule_id, i.line, i.fingerprint])
-      expect(found).toEqual(expected ? [['label', ...expected]] : [])
+      expect(found).toEqual([['label', ...expected]])
     }, 30000)
   })
 

@@ -15,7 +15,7 @@ function scanner(over: Partial<ScannerAdapter> & { name: string; fileTypes: File
 }
 
 function file(path: string, type: FileType): FileEntry {
-  return { path, absolute_path: `/r/${path}`, content: '', type }
+  return { path, absolute_path: `/r/${path}`, content: '<p>x</p>', type }
 }
 
 const AXE = scanner({

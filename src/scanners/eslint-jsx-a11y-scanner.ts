@@ -3,6 +3,7 @@ import jsxA11yModule from 'eslint-plugin-jsx-a11y'
 import * as tsParser from '@typescript-eslint/parser'
 import * as astroParserModule from 'astro-eslint-parser'
 import { createRequire } from 'node:module'
+import { errorText } from '../utils/error-text.js'
 import { fingerprint } from '../utils/fingerprint.js'
 import { sanitizeIgnoreReason } from '../utils/ignore-reason.js'
 import { hasInlineRuleConfig } from '../utils/js-comments.js'
@@ -10,6 +11,7 @@ import type {
   ScannerAdapter,
   ScanContext,
   EquallIssue,
+  FileEntry,
   Severity,
   PourPrinciple,
   WcagLevel,
@@ -291,14 +293,16 @@ export class EslintJsxA11yScanner implements ScannerAdapter {
       // keeps a real extension so the flat config still parses it as JSX/TSX.
       let results: ESLint.LintResult[]
       if (context.in_memory) {
-        const perFile = await Promise.all(
-          eligibleFiles.map((f) =>
-            eslint.lintText(f.content, { filePath: f.absolute_path, warnIgnored: false })
-          )
-        )
-        results = perFile.flat()
+        results = await lintEach(eligibleFiles, context, (f) =>
+          eslint.lintText(f.content, { filePath: f.absolute_path, warnIgnored: false }))
       } else {
-        results = await eslint.lintFiles(eligibleFiles.map((f) => f.absolute_path))
+        try {
+          results = await eslint.lintFiles(eligibleFiles.map((f) => f.absolute_path))
+        } catch {
+          // A rule that throws on one file rejects the whole batch: lint the files one by one,
+          // so only the file that cannot be analysed is lost.
+          results = await lintEach(eligibleFiles, context, (f) => eslint.lintFiles([f.absolute_path]))
+        }
       }
 
       const fileByPath = new Map(eligibleFiles.map((f) => [f.absolute_path, f]))
@@ -306,13 +310,16 @@ export class EslintJsxA11yScanner implements ScannerAdapter {
         const fileEntry = fileByPath.get(result.filePath)
         const relativePath = fileEntry?.path ?? result.filePath
         const lines = fileEntry?.content.split('\n')
+        if (fileEntry?.content.trim() && !result.messages.some((m) => m.fatal)) {
+          context.analysed?.push({ scanner: this.name, file_path: relativePath })
+        }
 
         for (const msg of result.messages) {
           // A fatal message (ruleId null) means the file could not be parsed, so no rule ran
           // on it. Never let that read as a clean file.
           if (msg.fatal) {
             context.unchecked?.push({ scanner: this.name, file_path: relativePath, reason: 'parse_error' })
-            context.diagnostics?.push(`[eslint-jsx-a11y] ${relativePath} could not be parsed and was not checked by the JSX rules: ${msg.message.slice(0, 100)}`)
+            context.diagnostics?.push(`[eslint-jsx-a11y] ${relativePath} could not be parsed and was not checked by the JSX rules: ${errorText(msg.message)}`)
             continue
           }
           allIssues.push(...toIssues(msg, relativePath, lines))
@@ -347,8 +354,7 @@ export class EslintJsxA11yScanner implements ScannerAdapter {
           try {
             [strictResult] = await strict.lintText(file.content, { filePath: file.absolute_path, warnIgnored: false })
           } catch (error) {
-            const errMsg = error instanceof Error ? error.message : String(error)
-            context.diagnostics?.push(`[eslint-jsx-a11y] ${file.path}: findings turned off by an inline lint configuration comment could not be listed: ${errMsg.slice(0, 100)}`)
+            context.diagnostics?.push(`[eslint-jsx-a11y] ${file.path}: findings turned off by an inline lint configuration comment could not be listed: ${errorText(error)}`)
             continue
           }
           if (!strictResult) continue
@@ -362,10 +368,39 @@ export class EslintJsxA11yScanner implements ScannerAdapter {
     } catch (error) {
       // The whole lint run failed: surface it as a scanner failure (runScan records it on
       // diagnostics and leaves this scanner out of the coverage it would otherwise claim).
-      const errMsg = error instanceof Error ? error.message : String(error)
-      throw new Error(`eslint-jsx-a11y: ${errMsg.slice(0, 120)}`)
+      throw new Error(`eslint-jsx-a11y: ${lintErrorText(error)}`)
     }
 
     return allIssues
   }
+}
+
+const LINT_BATCH = 16
+
+// Lint files one by one, a few at a time. A file a rule throws on is reported as not checked and the others
+// keep their findings. When no file could be linted, the scanner itself failed: rethrow.
+async function lintEach(
+  files: FileEntry[],
+  context: ScanContext,
+  lint: (file: FileEntry) => Promise<ESLint.LintResult[]>,
+): Promise<ESLint.LintResult[]> {
+  const settled: PromiseSettledResult<ESLint.LintResult[]>[] = []
+  for (let i = 0; i < files.length; i += LINT_BATCH) {
+    settled.push(...await Promise.allSettled(files.slice(i, i + LINT_BATCH).map(lint)))
+  }
+  const failures = settled.flatMap((s, i) => (s.status === 'rejected' ? [{ file: files[i], error: s.reason as unknown }] : []))
+  if (failures.length > 0 && failures.length === files.length) throw failures[0].error
+  for (const { file, error } of failures) {
+    context.unchecked?.push({ scanner: 'eslint-jsx-a11y', file_path: file.path, reason: 'analysis_error' })
+    context.diagnostics?.push(`[eslint-jsx-a11y] ${file.path} could not be analysed and was not checked by the JSX rules: ${lintErrorText(error)}`)
+  }
+  return settled.flatMap((s) => (s.status === 'fulfilled' ? s.value : []))
+}
+
+// ESLint appends the absolute path of the file and the rule to the message of a rule that threw.
+// Keep the rule, drop the path: it is the host's, not the project's.
+function lintErrorText(error: unknown): string {
+  const message = error instanceof Error ? error.message : String(error)
+  const rule = /^Rule: "([^"]+)"/m.exec(message)?.[1]
+  return errorText(message.replace(/\s*Occurred while linting [\s\S]*$/, ''), 120) + (rule ? ` (rule ${rule})` : '')
 }

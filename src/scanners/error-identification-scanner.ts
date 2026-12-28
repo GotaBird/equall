@@ -5,6 +5,7 @@ import type {
   EquallIssue,
   FileType,
 } from '../types.js'
+import { errorText } from '../utils/error-text.js'
 import { extractHtml } from '../utils/html-extract.js'
 
 export class ErrorIdentificationScanner implements ScannerAdapter {
@@ -57,10 +58,10 @@ export class ErrorIdentificationScanner implements ScannerAdapter {
             })
           }
         })
+        context.analysed?.push({ scanner: this.name, file_path: file.path })
       } catch (error) {
-        const msg = error instanceof Error ? error.message : String(error)
         context.unchecked?.push({ scanner: this.name, file_path: file.path, reason: 'analysis_error' })
-        context.diagnostics?.push(`[error-identification] ${file.path} could not be analysed: ${msg.slice(0, 100)}`)
+        context.diagnostics?.push(`[error-identification] ${file.path} could not be analysed: ${errorText(error)}`)
       }
     }
 

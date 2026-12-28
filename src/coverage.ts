@@ -5,7 +5,16 @@ import type {
   CriterionCoverage,
   CoverageStatus,
   ReclassifiedRule,
+  UncheckedFile,
 } from './types.js'
+
+// How many files could not be fully checked. A page whose only gap is its reading level, skipped
+// because it is not in English, is not one of them.
+export function countNotFullyChecked(unchecked: UncheckedFile[] = []): number {
+  return new Set(unchecked
+    .filter((u) => u.reason !== 'language_skipped' || u.scanner !== 'readability')
+    .map((u) => u.file_path)).size
+}
 
 // Honest coverage (T1.3): classify every criterion the active scanners are CAPABLE of
 // by whether it was genuinely exercised on THIS scan's files.
@@ -14,17 +23,19 @@ import type {
 // - `partial` a scanner exercised it but only partially statically (e.g. contrast disabled)
 // - `manual`  capable, but no scanner with eligible files covered it here → verify another way
 //
-// The rule that fixes the dishonesty: a scanner counts only if the scan actually contained
-// files of one of its `fileTypes`. "Capable" is never reported as "tested".
+// The rule that fixes the dishonesty: a scanner counts only if it analysed at least one file.
+// `analysed` names the scanners that did, as they recorded it themselves; without it, a scanner
+// counts when the scan has a file of one of its `fileTypes`. "Capable" is never "tested".
 // A scanner that failed outright (`failed`) exercised nothing: it never counts as having run,
 // so its criteria fall back to `manual` instead of being credited as tested.
 export function computeCoverage(
   scanners: ScannerAdapter[],
   files: FileEntry[],
   failed: ReadonlySet<string> = new Set(),
+  analysed?: ReadonlySet<string>,
 ): CoverageReport {
-  const presentTypes = new Set(files.map((f) => f.type))
-  const ran = scanners.filter((s) => !failed.has(s.name) && s.fileTypes.some((t) => presentTypes.has(t)))
+  const ran = scanners.filter((s) => !failed.has(s.name)
+    && (analysed ? analysed.has(s.name) : files.some((f) => s.fileTypes.includes(f.type))))
 
   // Criteria only partially testable, declared by the scanners that actually ran.
   const partialSet = new Set(ran.flatMap((s) => s.partialCriteria ?? []))
