@@ -26,6 +26,8 @@ export function clearCommentCache(): void {
   cachedChars = 0
 }
 
+export const commentCacheSize = (): number => cache.size
+
 // Can a comment of this text contain a `<`? A necessary condition, checked without parsing:
 // a `//` followed by a `<` before the end of its line, or a `/*` with a `<` before the next
 // `*/`. It also answers yes for text that is not a comment (a URL before a tag on one

@@ -1,7 +1,17 @@
 import type { ScanResult } from './types.js'
 
-type GateInput = Pick<ScanResult, 'score' | 'scanner_failures' | 'unchecked'> & {
-  summary?: Pick<ScanResult['summary'], 'files_analysed'>
+type GateInput = Pick<ScanResult, 'score' | 'scanner_failures' | 'unchecked'> & Partial<Pick<ScanResult, 'scanners_used'>> & {
+  summary?: Pick<ScanResult['summary'], 'files_analysed'> & Partial<Pick<ScanResult['summary'], 'files_scanned'>>
+}
+
+// Why there is no score, or null when at least one file was analysed. axe-core reads every type of
+// file: when it ran and nothing is `unchecked`, the files were read and hold no markup.
+export function noScoreText(result: Omit<GateInput, 'score'>): string | null {
+  if (result.summary?.files_analysed !== 0) return null
+  const readAll = result.scanners_used?.some((s) => s.name === 'axe-core') && !result.unchecked?.length
+  const files = result.summary.files_scanned ?? 0
+  if (!readAll || files === 0) return 'no file could be analysed'
+  return files === 1 ? 'the scanned file holds no markup' : `none of the ${files} scanned files holds markup`
 }
 
 // What happened to the scanners in `scanner_failures`, or null when there is none. A scanner that
@@ -26,8 +36,7 @@ export function failureText(result: Pick<ScanResult, 'scanner_failures' | 'unche
  * failed on every file it should have read, so its findings are missing from the score.
  */
 export function incompleteScanReason(result: GateInput): string | null {
-  if (result.summary?.files_analysed === 0) return 'no file could be analysed'
-  return failureText(result)
+  return noScoreText(result) ?? failureText(result)
 }
 
 /**

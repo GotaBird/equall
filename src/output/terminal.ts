@@ -1,7 +1,7 @@
 import type { ScanResult, EquallIssue, Severity, WcagLevel, WcagStandard, ConformanceVerdict } from '../types.js'
 import { getCriteriaForStandardLevel, getCriterion } from '../wcag-catalog.js'
 import { countNotFullyChecked } from '../coverage.js'
-import { failureText } from '../exit-code.js'
+import { failureText, noScoreText } from '../exit-code.js'
 import { isBeyondTarget } from '../scoring/score.js'
 import { sanitizeIgnoreReason } from '../utils/ignore-reason.js'
 import { BOLD, GRAY, RESET, RED, YELLOW, GREEN, CYAN, WHITE, BG_RED, BG_YELLOW, BG_GREEN, setColorEnabled } from './color.js'
@@ -227,9 +227,10 @@ export function printResult(result: ScanResult, options: PrintOptions = {}): voi
   // first without scrolling. The score (a trend indicator) sits just above the
   // Support Summary, whose bucket line is the final content line.
   const verdict = formatVerifiedSubset(result, target)
-  if (result.summary.files_analysed === 0) {
+  const noScore = noScoreText(result)
+  if (noScore) {
     // Nothing was checked: a score here would read as a result.
-    console.log(`  ${YELLOW}${BOLD}No score${RESET} — no file could be analysed.`)
+    console.log(`  ${YELLOW}${BOLD}No score${RESET} — ${noScore}.`)
   } else {
     console.log(`  ${scoreBg(result.score)}${BOLD}${WHITE}  ${result.score}  ${RESET}  ${GRAY}${standardLabel(standard)} · score is a trend indicator${RESET}`)
   }
@@ -240,7 +241,7 @@ export function printResult(result: ScanResult, options: PrintOptions = {}): voi
   // Next to the score: what it does not cover.
   const partial = countNotFullyChecked(result.unchecked)
   if (partial > 0) {
-    console.log(`  ${YELLOW}${partial} of ${result.summary.files_scanned} files could not be fully checked: findings may be missing from the score and from the verdicts.${RESET}`)
+    console.log(`  ${YELLOW}${partial} of ${result.summary.files_scanned} ${result.summary.files_scanned === 1 ? 'file' : 'files'} could not be fully checked: findings may be missing from the score and from the verdicts.${RESET}`)
   }
   console.log(`  ${verdict.failing > 0 ? RED : GRAY}${verdict.line}${RESET}`)
   console.log()

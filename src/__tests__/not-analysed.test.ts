@@ -6,8 +6,9 @@ import { join } from 'node:path'
 import { runDiffScan } from '../diff-scan.js'
 import { computeDiffExitCode, formatStepSummary } from '../ci/diff-gate.js'
 import { countNotFullyChecked } from '../coverage.js'
-import { computeExitCode, failureText } from '../exit-code.js'
+import { computeExitCode, failureText, incompleteScanReason } from '../exit-code.js'
 import { runScan } from '../scan.js'
+import { commentCacheSize, neutralizeCommentMarkup } from '../utils/js-comments.js'
 import type { ScanResult } from '../types.js'
 
 // What could not be analysed must never read as a clean result.
@@ -171,6 +172,12 @@ describe('a component file without markup', () => {
     expect(passed(r)).toEqual([])
     expect(r.scanner_failures).toEqual([])
     expect(computeExitCode(r, 0)).toBe(2)
+    expect(incompleteScanReason(r)).toBe(Object.keys(files).length === 1 ? 'the scanned file holds no markup' : 'none of the 2 scanned files holds markup')
+  })
+
+  it('does not say so when the scanners that would read the markup are off', async () => {
+    const r = await runScan({ files: [{ path: 'A.tsx', content: 'export const A = () => <p>x</p>' }], disableScanners: ['axe-core', 'eslint-jsx-a11y'] })
+    expect(incompleteScanReason(r)).toBe('no file could be analysed')
   })
 
   it.each(['<p>ok</p>', '<>ok</>', '<Card />'])('counts with an element: %s', async (element) => {
@@ -225,6 +232,25 @@ describe.skipIf(process.platform === 'win32' || process.getuid?.() === 0)('a fil
     expect(countNotFullyChecked(r.unchecked)).toBe(1)
     expect(r.summary).toMatchObject({ files_scanned: 2, files_analysed: 1 })
     expect(r.scanner_failures).toEqual([])
+  })
+
+  // The gate does not depend on which other files there are, as long as one was analysed.
+  it.each([
+    ['another type', 'A.tsx', 'export const A = () => <main>ok</main>'],
+    ['the same type', 'ok.html', '<main>ok</main>'],
+  ])('does not make a scanner fail, nor block the gate, beside a file of %s', async (_, name, content) => {
+    const other = mkdtempSync(join(tmpdir(), 'equall-unread-'))
+    try {
+      writeFileSync(join(other, 'locked.html'), '<p>x</p>', { mode: 0 })
+      writeFileSync(join(other, 'Locked.jsx'), 'export const L = () => <p>x</p>', { mode: 0 })
+      writeFileSync(join(other, name), content)
+      const r = await runScan({ path: other })
+      expect(r.scanner_failures).toEqual([])
+      expect(new Set(r.unchecked!.map((u) => u.file_path))).toEqual(new Set(['locked.html', 'Locked.jsx']))
+      expect(computeExitCode(r, 0)).toBe(0)
+    } finally {
+      rmSync(other, { recursive: true, force: true })
+    }
   })
 })
 
@@ -328,4 +354,16 @@ describe('the diff check', () => {
     expect(computeDiffExitCode(r, 'minor')).toBe(0)
     expect(formatStepSummary(r, 'main', 'minor')).toContain('1 changed file(s) could not be fully checked')
   }, 60_000)
+})
+
+describe('the cache of comment positions', () => {
+  it('is empty after a scan, and after one that throws', async () => {
+    const content = 'export const A = () => <p>{/* <b> */}x</p>'
+    await scan({ 'A.tsx': content })
+    expect(commentCacheSize()).toBe(0)
+    neutralizeCommentMarkup(content, 'tsx')
+    expect(commentCacheSize()).toBe(1)
+    await expect(runScan({ files: [{ path: '../out.tsx', content }] })).rejects.toThrow()
+    expect(commentCacheSize()).toBe(0)
+  })
 })

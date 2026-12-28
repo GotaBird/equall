@@ -1,3 +1,4 @@
+import { parserNotice } from './utils/parsers.js'
 import { resolve } from 'node:path'
 import { discoverFiles, fileTypeForPath, sanitizeVirtualPath } from './discover.js'
 import { getAvailableScanners } from './scanners/index.js'
@@ -315,6 +316,8 @@ async function scan(options: RunScanOptions): Promise<ScanResult> {
   // attached ([] when none) for a stable JSON shape.
   result.confidence_flags = confidenceFlags(files, diagnostics)
 
+  const notice = parserNotice()
+  if (notice) diagnostics.push(notice)
   // An empty file holds nothing to check: no finding can be missing from it, so it is not
   // `unchecked`, but no scanner counts it as analysed either.
   for (const file of files) {
@@ -330,11 +333,12 @@ async function scan(options: RunScanOptions): Promise<ScanResult> {
   // 14b. What was really analysed, for the gates: how many files at least one scanner read, and
   // which scanners could read none of theirs. A file skipped for its language is not a failure.
   result.summary.files_analysed = new Set(analysed.map((a) => a.file_path)).size
-  // Neither is a file without any markup: there was nothing in it to find.
-  const noMarkup = new Set(files.filter((f) => !f.content.includes('<')).map((f) => f.path))
+  // Neither is a file without any markup: there was nothing in it to find. Nor one that could not
+  // be read: the scanner never had it.
+  const notItsFault = new Set([...files.filter((f) => !f.content.includes('<')), ...unread].map((f) => f.path))
   result.scanner_failures = scanners
     .filter((s) => failedScanners.has(s.name)
-      || (!analysing.has(s.name) && unchecked.some((u) => u.scanner === s.name && u.reason !== 'language_skipped' && !noMarkup.has(u.file_path))))
+      || (!analysing.has(s.name) && unchecked.some((u) => u.scanner === s.name && u.reason !== 'language_skipped' && !notItsFault.has(u.file_path))))
     .map((s) => s.name)
     .sort()
 
