@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { formatStepSummary } from '../ci/diff-gate.js'
+import { formatAnnotations, formatStepSummary } from '../ci/diff-gate.js'
 import type { DiffScanResult } from '../diff-scan.js'
 import { printDiffResult } from '../output/diff.js'
 import { printable, printableText } from '../output/printable.js'
@@ -58,7 +58,7 @@ describe('the reports', () => {
     expect(result.issues[0].file_path).toBe(NAME) // the result itself is exact
   })
 
-  it('print them as text in the diff report and the job summary', async () => {
+  it('print them as text in the diff report, the annotations and the job summary', async () => {
     const { issues } = await scan()
     const result = {
       merge_base: 'abcdef0', new_issues: issues, new_review_only: [], new_advisory: [], new_ignored: [], legacy_issues: [],
@@ -66,6 +66,14 @@ describe('the reports', () => {
       summary: { new_count: issues.length, legacy_count: 0, not_testable_count: 1, unchecked_count: 1 },
     } as unknown as DiffScanResult
     isPlain(printed(() => printDiffResult(result, { base: 'main', failOn: 'minor', color: false })))
+    // Two names that print the same stay two files for the verdict.
+    const twins = { ...result, new_issues: [], unchecked: ['a\\nb.html', 'a\nb.html'].map((file_path) => ({ scanner: 'axe-core', file_path, reason: 'analysis_error' as const })) }
+    const verdict = printed(() => printDiffResult({ ...twins, unchecked_legacy: twins.unchecked.slice(0, 1) }, { base: 'main', failOn: 'minor', color: false }))
+    expect(verdict).toContain('Check could not be completed')
+    const annotations = formatAnnotations(result, 'minor')
+    expect(annotations).toHaveLength(issues.length + 1)
+    for (const line of annotations) expect(line).toMatch(/^::(error|warning) [^\u0000-\u001f]*$/)
+    expect(annotations[0]).toContain('\\u001b[31m`c`.html')
     const summary = formatStepSummary(result, 'main', 'minor')
     isPlain(summary)
     expect(summary).toContain('| `` a\\n::notice::b\\u001b[31m`c`.html')

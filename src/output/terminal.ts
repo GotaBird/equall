@@ -238,7 +238,7 @@ export function printResult(raw: ScanResult, options: PrintOptions = {}): void {
     console.log(`  ${YELLOW}${result.scanner_failures.join(', ')} failed and checked nothing: what they would have found is missing.${RESET}`)
   }
   // Next to the score: what it does not cover.
-  const partial = countNotFullyChecked(result.unchecked)
+  const partial = countNotFullyChecked(raw.unchecked)
   if (partial > 0) {
     console.log(`  ${YELLOW}${partial} of ${result.summary.files_scanned} files could not be fully checked: findings may be missing from the score and from the verdicts.${RESET}`)
   }

@@ -78,8 +78,9 @@ export function computeDiffExitCode(result: DiffScanResult, failOn: Severity | n
 }
 
 // GitHub Actions workflow-command escaping (see "Workflow commands for GitHub Actions"):
-// data escapes %, CR and LF; property values also escape ':' and ','.
-const escapeData = (s: string) => s.replace(/%/g, '%25').replace(/\r/g, '%0D').replace(/\n/g, '%0A')
+// data escapes % and line breaks; property values also escape ':' and ','. Other control
+// characters are shown as text.
+const escapeData = (s: string) => s.split(/\r?\n/).map(printableText).join('\n').replace(/%/g, '%25').replace(/\n/g, '%0A')
 const escapeProperty = (s: string) => escapeData(s).replace(/:/g, '%3A').replace(/,/g, '%2C')
 
 // What a silenced finding's annotation and summary row say about why it is not counted.
