@@ -62,7 +62,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   and for folders, and `diagnostics` says how many were met. An include pattern that points
   outside the folder is an error. `equall ignore` does not add a comment through a link. To
   check a linked folder, scan it directly.
-
 - **A criterion no longer reads `Supports (automated)` when a file was left unchecked.** If a scanner
   that covers the criterion could not check one of the files, the verdict is `Not evaluated`, and
   its reason points to `unchecked`. Failures and the score do not change.
@@ -76,6 +75,9 @@ reads the exit code gets `2` instead of `1` when an option is invalid.
 
 ### Fixed
 
+- **axe-core reads some files it used to stop on**, such as a component with type arguments, as in
+  `<Select<Item> items={items} />`. The file was listed in `unchecked` without any finding of
+  axe-core, so new findings can appear.
 - **`--no-readability` also applies with `--diff`.** The option was ignored there, so
   reading-level findings no longer appear with both options. `runDiffScan` accepts
   `disableScanners`, as `runScan` does.
@@ -90,8 +92,8 @@ reads the exit code gets `2` instead of `1` when an option is invalid.
   a project where these findings were missing.
 - **Vue files with a `lang="tsx"` or `lang="jsx"` script are read in full**, and no longer listed in
   `unchecked`.
-- **Faster scans of some large files.** axe-core read the full list of an element's children
-  again and again; each list is now read once. The searches for markup, lint comments, ignore
+- **Faster scans of some large files.** axe-core built a selector for each finding, which read the
+  full list of an element's children again and again; it no longer builds one. The searches for markup, lint comments, ignore
   comments and image alt texts, and the reading of the source text of lint findings, now take
   time in proportion to the size of the file. This changes no finding, confidence flag, score or
   fingerprint. Some very large files, Astro ones in particular, can still be

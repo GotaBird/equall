@@ -74,6 +74,13 @@ describe('automated passes', () => {
     expect(passed(broken)).not.toContain('2.4.3')
   })
 
+  it('are given on a component with type arguments, whose tag name is not a valid selector', async () => {
+    const r = await scan({ 'Filter.tsx': 'export const Filter = () => { return (<Select<Extract<Kind, "one">> column={c}><img src="a.png" /></Select>) }' })
+    expect(r.unchecked).toEqual([])
+    expect(r.issues[0].scanners).toEqual(['eslint-jsx-a11y', 'axe-core'])
+    expect(passed(r)).toContain('2.2.2')
+  })
+
   it('are not given when the scanner left one file unchecked, and the reason says so', async () => {
     const r = await scan({ 'Ok.tsx': 'export const Ok = () => { return (<p>ok</p>) }', 'Odd.tsx': ODD })
     const verdict = (id: string) => r.criterion_conformance!.find((c) => c.criterion === id)!
