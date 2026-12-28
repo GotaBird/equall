@@ -20,10 +20,9 @@
 // A template without these patterns therefore yields exactly the markup the regex did, so its
 // findings keep their snippets and fingerprints. Foreign content (svg, math) is never edited:
 // the HTML parser already honours `/>` there.
-import * as vueParserModule from 'vue-eslint-parser'
 import * as tsParserModule from '@typescript-eslint/parser'
+import { vueParser } from './parsers.js'
 
-const vueParser: any = (vueParserModule as any).default ?? vueParserModule
 const tsParser: any = (tsParserModule as any).default ?? tsParserModule
 
 const HTML_NS = 'http://www.w3.org/1999/xhtml'
