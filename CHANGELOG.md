@@ -145,6 +145,8 @@ said above. A CI job that reads the exit code gets `2` instead of `1` when an op
   severity.** Other ESLint rules named in a `/* eslint … */` comment of the scanned code no longer
   run during a scan, and the options such a comment gives to an accessibility rule are ignored. A
   finding that those options used to hide is reported again.
+- **On Windows, `--diff` only runs the `git` found in the `PATH`.** The scanned folder is no longer
+  part of the lookup.
 
 ## [0.5.0] - 2026-12-25
 

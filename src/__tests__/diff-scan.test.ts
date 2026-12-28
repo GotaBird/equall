@@ -1,7 +1,7 @@
 import { describe, it, expect, beforeEach, afterEach } from 'vitest'
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
-import { mkdtemp, mkdir, writeFile, rm, appendFile } from 'node:fs/promises'
+import { access, cp, mkdtemp, mkdir, writeFile, rm, appendFile } from 'node:fs/promises'
 import { join, dirname } from 'node:path'
 import { tmpdir } from 'node:os'
 import { runDiffScan, formatDiffGuardrail } from '../diff-scan.js'
@@ -399,5 +399,62 @@ describe('formatDiffGuardrail', () => {
 
     expect(line).toMatch(/^0 new · 1 new to review · 0 legacy · 0 not statically testable → run the rendered check$/)
     expect(line).not.toMatch(/clean|done|pass/i)
+  })
+})
+
+describe('runDiffScan — which repository is read', () => {
+  const BROKEN = '      <img src="a.png">'
+  const refused = 'no .git of its own'
+
+  beforeEach(async () => {
+    await write('site/a.html', cleanDoc(''))
+    await commit('base')
+    await run(['branch', 'start'])
+  })
+
+  // A folder of the project, committed with the layout of a git folder.
+  async function layOut(folder: string): Promise<void> {
+    await write(`${folder}/a.html`, cleanDoc(BROKEN))
+    await run(['clone', '-q', '--bare', '.', 'copy'])
+    for (const entry of ['HEAD', 'config', 'objects', 'refs', 'packed-refs']) await cp(join(dir, 'copy', entry), join(dir, folder, entry), { recursive: true })
+    await rm(join(dir, 'copy'), { recursive: true })
+    await run(['config', '--file', `${folder}/config`, 'core.bare', 'false'])
+    await run(['config', '--file', `${folder}/config`, 'core.worktree', '.'])
+    await writeFile(join(dir, folder, 'refs', 'keep'), '')
+    await run(['add', '-Af'])
+    await run(['commit', '-q', '-m', 'change'])
+  }
+
+  it.each([false, true])('refuses a subfolder laid out as a git folder (working tree: %s)', async (workingTree) => {
+    await layOut('site')
+    await write('site/deep/b.html', cleanDoc(BROKEN))
+    await expect(runDiffScan({ base: 'start', cwd: join(dir, 'site'), workingTree })).rejects.toThrow(refused)
+    await expect(runDiffScan({ base: 'start', cwd: join(dir, 'site/deep'), workingTree })).rejects.toThrow(refused)
+    // From the root, the project itself is compared.
+    expect((await runDiffScan({ base: 'start', cwd: dir, workingTree })).new_issues.map((i) => i.file_path)).toContain('site/a.html')
+  })
+
+  it.each([false, true])('reads a subfolder and a linked worktree as before (working tree: %s)', async (workingTree) => {
+    await write('site/a.html', cleanDoc(BROKEN))
+    await commit('change')
+    await run(['worktree', 'add', '-q', '--detach', 'linked'])
+    for (const folder of ['.', 'site', 'linked', 'linked/site']) {
+      expect((await runDiffScan({ base: 'start', cwd: join(dir, folder), workingTree })).new_issues.map((i) => i.file_path), folder).toContain('site/a.html')
+    }
+  })
+
+  it('does not use a diff program from the git configuration', async () => {
+    await write('site/A.jsx', 'export const A = () => <main>\n<img src="a.png" />\n</main>\n')
+    await commit('one')
+    await run(['branch', '-f', 'start'])
+    await write('site/A.jsx', 'export const A = () => <main>\n<img src="a.png" />\n<img src="a.png" />\n</main>\n')
+    await commit('two')
+    const plain = await runDiffScan({ base: 'start', cwd: dir })
+    expect(plain.new_issues.map((i) => i.line)).toEqual([3])
+    await run(['config', 'diff.external', 'touch started #'])
+    await run(['config', 'diff.words.textconv', 'touch started #'])
+    await writeFile(join(dir, '.git', 'info', 'attributes'), '*.jsx diff=words\n')
+    expect((await runDiffScan({ base: 'start', cwd: dir })).new_issues.map((i) => i.line)).toEqual([3])
+    await expect(access(join(dir, 'started'))).rejects.toThrow()
   })
 })
