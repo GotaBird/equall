@@ -309,7 +309,7 @@ function exitWithGate(result: ScanResult, minScore: number | null): Promise<neve
 async function runDiffCommand(
   path: string,
   level: WcagLevel,
-  opts: { json?: boolean; jsonOut?: string; color?: boolean; minScore?: string; diff?: string | true; failOn?: string; workingTree?: boolean },
+  opts: { json?: boolean; jsonOut?: string; color?: boolean; minScore?: string; diff?: string | true; failOn?: string; readability?: boolean; workingTree?: boolean },
 ): Promise<void> {
   const fail = (message: string): never => {
     console.error(`\n  Error: ${printableText(message)}\n`)
@@ -335,7 +335,7 @@ async function runDiffCommand(
   const scope = opts.workingTree ? ' (working tree)' : ''
   const spinner = opts.json ? null : ora({ text: `Scanning changes since ${base}${scope}`, indent: 2 }).start()
   try {
-    const result = await runDiffScan({ base, cwd: resolve(path), level, ...(opts.workingTree ? { workingTree: true } : {}) })
+    const result = await runDiffScan({ base, cwd: resolve(path), level, disableScanners: opts.readability === false ? ['readability'] : [], ...(opts.workingTree ? { workingTree: true } : {}) })
     spinner?.stop()
     if (opts.json) {
       console.log(JSON.stringify(result, null, 2))

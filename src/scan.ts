@@ -199,7 +199,7 @@ async function scan(options: RunScanOptions): Promise<ScanResult> {
 
   for (const scanner of scanners) {
     for (const file of unread) {
-      if (scanner.fileTypes.includes(file.type)) unchecked.push({ scanner: scanner.name, file_path: file.path, reason: 'analysis_error' })
+      if (scanner.fileTypes.includes(file.type)) unchecked.push({ scanner: scanner.name, file_path: file.path, reason: 'read_error' })
     }
   }
 
