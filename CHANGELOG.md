@@ -93,11 +93,11 @@ reads the exit code gets `2` instead of `1` when an option is invalid.
 - **Vue files with a `lang="tsx"` or `lang="jsx"` script are read in full**, and no longer listed in
   `unchecked`.
 - **Faster scans of some large files.** axe-core built a selector for each finding, which read the
-  full list of an element's children again and again; it no longer builds one. The searches for markup, lint comments, ignore
-  comments and image alt texts, and the reading of the source text of lint findings, now take
-  time in proportion to the size of the file. This changes no finding, confidence flag, score or
-  fingerprint. Some very large files, Astro ones in particular, can still be
-  slow to scan.
+  full list of an element's children again and again; it no longer builds one. The searches for
+  markup, lint comments, ignore comments and image alt texts, and the reading of the source text
+  of lint findings, now take time in proportion to the size of the file. This changes no finding,
+  confidence flag, score or fingerprint. Some very large files, Astro ones in particular, can
+  still be slow to scan.
 - **A failure in the image alt advice no longer stops the scan.** The findings and the score are
   still reported, `confidence_flags` is empty, and `diagnostics` gives the reason.
 - **Error messages in `diagnostics` are on one line**, even when the original message has
