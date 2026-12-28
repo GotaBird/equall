@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import { execFileSync, spawnSync } from 'node:child_process'
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -7,6 +7,8 @@ import { runDiffScan } from '../diff-scan.js'
 import { computeDiffExitCode, formatStepSummary } from '../ci/diff-gate.js'
 import { countNotFullyChecked } from '../coverage.js'
 import { computeExitCode, failureText, incompleteScanReason } from '../exit-code.js'
+import { printDiffResult } from '../output/diff.js'
+import { printResult } from '../output/terminal.js'
 import { runScan } from '../scan.js'
 import { commentCacheSize, neutralizeCommentMarkup } from '../utils/js-comments.js'
 import type { ScanResult } from '../types.js'
@@ -17,6 +19,15 @@ const ODD = 'export const Odd = () => { return (<div role />) }\n' // a lint rul
 const BAD = 'export const Bad = () => { return (<div onClick={go}>x</div>) }\n'
 const scan = (files: Record<string, string>) =>
   runScan({ files: Object.entries(files).map(([path, content]) => ({ path, content })) })
+const printed = (print: () => void): string => {
+  const log = vi.spyOn(console, 'log').mockImplementation(() => {})
+  try {
+    print()
+    return log.mock.calls.map((c) => c.join(' ')).join('\n')
+  } finally {
+    log.mockRestore()
+  }
+}
 const passed = (r: ScanResult) => r.criterion_conformance!.filter((c) => c.verdict === 'pass_automated').map((c) => c.criterion)
 const lint = (r: ScanResult) => r.issues.filter((i) => i.scanner === 'eslint-jsx-a11y').map((i) => i.fingerprint)
 
@@ -218,7 +229,7 @@ describe.skipIf(process.platform === 'win32' || process.getuid?.() === 0)('a fil
 
   it('is listed, and nothing passes when it is the only one', async () => {
     const r = await runScan({ path: dir })
-    expect(r.unchecked).toContainEqual({ scanner: 'axe-core', file_path: 'locked.html', reason: 'analysis_error' })
+    expect(r.unchecked).toContainEqual({ scanner: 'axe-core', file_path: 'locked.html', reason: 'read_error' })
     expect(r.diagnostics).toContain('[discovery] locked.html could not be read and was not checked (EACCES)')
     expect(r.summary).toMatchObject({ files_scanned: 1, files_analysed: 0 })
     expect(passed(r)).toEqual([])
@@ -232,6 +243,38 @@ describe.skipIf(process.platform === 'win32' || process.getuid?.() === 0)('a fil
     expect(countNotFullyChecked(r.unchecked)).toBe(1)
     expect(r.summary).toMatchObject({ files_scanned: 2, files_analysed: 1 })
     expect(r.scanner_failures).toEqual([])
+    expect(printed(() => printResult(r, { color: false }))).toContain('1 of 2 files could not be fully checked (1 could not be read)')
+  })
+
+  it('is not a crash of the scanner that also met a file it cannot parse', () => {
+    expect(failureText({ scanner_failures: ['a'], unchecked: [{ scanner: 'a', file_path: 'x', reason: 'parse_error' }, { scanner: 'a', file_path: 'y', reason: 'read_error' }] }))
+      .toBe('a could not parse 1 file and read no other markup')
+  })
+
+  it('is listed as not checked when it is part of a change, and does not block', async () => {
+    const repo = mkdtempSync(join(tmpdir(), 'equall-unread-'))
+    const git = (...args: string[]) => execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', '-c', 'commit.gpgsign=false', ...args], { cwd: repo })
+    try {
+      git('init', '-q')
+      git('commit', '-q', '--allow-empty', '-m', 'start')
+      writeFileSync(join(repo, 'locked.html'), '<img src="a.png">', { mode: 0 })
+      const r = await runDiffScan({ base: 'HEAD', cwd: repo, workingTree: true })
+      expect(r.unchecked).toContainEqual({ scanner: 'axe-core', file_path: 'locked.html', reason: 'read_error' })
+      expect(r.not_testable).toEqual([])
+      expect(computeDiffExitCode(r, 'minor')).toBe(0)
+      expect(formatStepSummary(r, 'main', 'minor')).toContain('1 changed file(s) could not be fully checked')
+      // One file, whatever the number of scanners that should have read it.
+      expect(r.unchecked.length).toBeGreaterThan(1)
+      const report = printed(() => printDiffResult(r, { base: 'main', failOn: null, color: false }))
+      expect(report).toContain('1 changed file(s) not checked')
+      expect(report).toContain('· 1 not checked ·')
+      // A disabled scanner is not said to have missed the file.
+      const names = (d: typeof r) => d.unchecked.map((u) => u.scanner)
+      expect(names(r)).toContain('readability')
+      expect(names(await runDiffScan({ base: 'HEAD', cwd: repo, workingTree: true, disableScanners: ['readability'] }))).not.toContain('readability')
+    } finally {
+      rmSync(repo, { recursive: true, force: true })
+    }
   })
 
   // The gate does not depend on which other files there are, as long as one was analysed.
@@ -367,3 +410,21 @@ describe('the cache of comment positions', () => {
     expect(commentCacheSize()).toBe(0)
   })
 })
+
+it('--no-readability also applies to --diff', () => {
+  const repo = mkdtempSync(join(tmpdir(), 'equall-no-readability-'))
+  const git = (...args: string[]) => execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', '-c', 'commit.gpgsign=false', ...args], { cwd: repo })
+  try {
+    git('init', '-q')
+    git('commit', '-q', '--allow-empty', '-m', 'start')
+    const text = 'The institutional implementation of extraordinarily complicated organizational methodologies necessitates considerable administrative coordination. '
+    writeFileSync(join(repo, 'a.html'), `<main><p>${text.repeat(12)}</p></main>`)
+    const run = (...args: string[]) =>
+      spawnSync(process.execPath, ['--import', 'tsx', join(process.cwd(), 'src/cli.ts'), 'scan', repo, '--diff', 'HEAD', '--working-tree', '--json', ...args], { encoding: 'utf8' })
+    const scanners = (out: string) => JSON.stringify(JSON.parse(out)).includes('"scanner":"readability"')
+    expect(scanners(run().stdout)).toBe(true)
+    expect(scanners(run('--no-readability').stdout)).toBe(false)
+  } finally {
+    rmSync(repo, { recursive: true, force: true })
+  }
+}, 60_000)
