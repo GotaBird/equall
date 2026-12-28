@@ -186,7 +186,10 @@ export class AxeScanner implements ScannerAdapter {
   // - 1.4.3: contrast rules are disabled below (they need real rendering)
   // - 1.4.1: link-in-text-block is always "inapplicable" under jsdom (no computed styles)
   // - 2.5.8: target-size "passes" any size under jsdom (no layout: a 10×10px button passes)
-  partialCriteria = ['1.4.3', '1.4.1', '2.5.8']
+  // Same for 3.3.2: its only rule, form-field-multiple-labels, looks for a field with several
+  // labels, not for a field without one. It never concludes either (always "incomplete"), so no
+  // axe rule can fail 3.3.2 today.
+  partialCriteria = ['1.4.3', '1.4.1', '2.5.8', '3.3.2']
   // Only criteria with at least one rule that actually runs under this configuration.
   // Not listed although axe tags them: 1.2.1 (audio-caption is deprecated and never runs),
   // 1.3.4 (css-orientation-lock) and 2.5.3 (label-content-name-mismatch) are experimental

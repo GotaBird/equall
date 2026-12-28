@@ -66,12 +66,26 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   that covers the criterion could not check one of the files, the verdict is `Not evaluated`, and
   its reason points to `unchecked`. Failures and the score do not change.
 
-**Before upgrading**, expect new findings on React projects, and a lower score on some. A consumer
-that tracks issues by fingerprint will see some findings of axe-core in JSX and TSX files, mostly
+- **Two lint rules no longer count as WCAG failures: `no-autofocus` and `prefer-tag-over-role`.** WCAG
+  allows both practices. Like `no-redundant-roles`, they are now minor best practices: listed as
+  advice, outside the score and the verdicts, and without effect on `--fail-on`. Their
+  fingerprints do not change.
+- **A label tied to no field is one finding instead of two.** `label-has-associated-control` counts
+  against 1.3.1 only. The finding keeps its fingerprint, and lists the one of the former 3.3.2
+  finding in `merged_fingerprints`.
+- **3.3.2 Labels or Instructions reads `Not evaluated` unless a finding fails it.** The automated
+  checks cannot tell that a field lacks a label or instructions for this criterion, so they no
+  longer support it. A field without a name still fails 4.1.2.
+
+**Before upgrading**, expect the findings and the score of a React or Astro project to change with
+the same code. The score can go down, because axe-core reads markup it used to miss, or up, because
+two lint rules no longer count and a label counts once. 3.3.2 is no longer `Supports (automated)`.
+A consumer that tracks issues by fingerprint will see some findings of axe-core in JSX and TSX files, mostly
 those to review, leave or get a new fingerprint: the ones whose markup was cut or misread
 before. The others keep theirs. When a finding of axe-core is matched with one of the lint rules,
-its old fingerprint is in `merged_fingerprints`. The lint findings keep their own. A CI job that
-reads the exit code gets `2` instead of `1` when an option is invalid.
+its old fingerprint is in `merged_fingerprints`. The lint findings keep their own, except the second
+finding of a label, as said above. A CI job that reads the exit code gets `2` instead of `1` when an
+option is invalid.
 
 ### Fixed
 
