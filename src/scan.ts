@@ -12,6 +12,7 @@ import { errorText } from './utils/error-text.js'
 import { trimCommentEnd } from './utils/text-trim.js'
 import { isDocumentUnit } from './utils/html-extract.js'
 import { clearVueTemplateCache, hasNonHtmlTemplate, vueTemplateParseFailed, vueRawTextSwallow } from './utils/vue-template.js'
+import { clearCommentCache } from './utils/js-comments.js'
 import { clearJsxMarkupCache, jsxMarkup } from './utils/jsx-markup.js'
 import { partitionPageLevelIssues, summarizeReclassified } from './rules/page-level.js'
 import { mergeCrossEngineDuplicates } from './rules/equivalence.js'
@@ -96,6 +97,7 @@ export async function runScan(options: RunScanOptions = {}): Promise<ScanResult>
     // Parsed files are only shared within one scan: a long-lived host keeps none.
     clearVueTemplateCache()
     clearJsxMarkupCache()
+    clearCommentCache()
   }
 }
 
@@ -117,9 +119,10 @@ async function scan(options: RunScanOptions): Promise<ScanResult> {
 
   // 1. Get files — from in-memory buffers (T1.1) or by discovering them on disk.
   const inMemory = options.files != null
+  const unread: Pick<FileEntry, 'path' | 'type'>[] = []
   const files = inMemory
     ? buildFileEntries(options.files!, rootPath)
-    : await discoverFiles(rootPath, scanOptions, diagnostics)
+    : await discoverFiles(rootPath, scanOptions, diagnostics, unread)
 
   // 1b. File-based route detection — disk mode only (a buffer has no project tree to
   // derive routes from). Runs BEFORE the early returns: a Pages-Router project of plain
@@ -132,7 +135,9 @@ async function scan(options: RunScanOptions): Promise<ScanResult> {
     diagnostics.push('[routes] skipped for in-memory input — no project tree to derive routes from.')
   }
 
-  if (files.length === 0) {
+  // A file that could not be read was still found: it counts, and is listed in `unchecked`.
+  const fileCount = files.length + unread.length
+  if (fileCount === 0) {
     const result = computeScanResult([], 0, [], Date.now() - startTime, scanOptions.wcag_level)
     return attachEmptyReport(result, files, scanOptions, diagnostics, detection)
   }
@@ -142,7 +147,7 @@ async function scan(options: RunScanOptions): Promise<ScanResult> {
   const scanners = (await getAvailableScanners()).filter(s => !disabled.has(s.name))
   if (scanners.length === 0) {
     diagnostics.push('No scanners available. Install axe-core and jsdom for HTML scanning.')
-    const result = computeScanResult([], files.length, [], Date.now() - startTime, scanOptions.wcag_level)
+    const result = computeScanResult([], fileCount, [], Date.now() - startTime, scanOptions.wcag_level)
     return attachEmptyReport(result, files, scanOptions, diagnostics, detection)
   }
 
@@ -188,6 +193,12 @@ async function scan(options: RunScanOptions): Promise<ScanResult> {
   for (const scanner of scanners) {
     if (!failedScanners.has(scanner.name)) continue
     for (const file of files) {
+      if (scanner.fileTypes.includes(file.type)) unchecked.push({ scanner: scanner.name, file_path: file.path, reason: 'analysis_error' })
+    }
+  }
+
+  for (const scanner of scanners) {
+    for (const file of unread) {
       if (scanner.fileTypes.includes(file.type)) unchecked.push({ scanner: scanner.name, file_path: file.path, reason: 'analysis_error' })
     }
   }
@@ -270,7 +281,7 @@ async function scan(options: RunScanOptions): Promise<ScanResult> {
   // 8. Compute score (only counted issues affect scoring: not ignored, not review-only). `exercised` drives the honest
   // criteria_tested and the POUR n/a gating; `criteriaCovered` stays the stored capable union.
   const durationMs = Date.now() - startTime
-  const result = computeScanResult(counted, files.length, scannersUsed, durationMs, scanOptions.wcag_level, criteriaCovered, criteriaTotal, exercised)
+  const result = computeScanResult(counted, fileCount, scannersUsed, durationMs, scanOptions.wcag_level, criteriaCovered, criteriaTotal, exercised)
 
   // 9. Attach stable fingerprints — identity for diff-aware scanning.
   // Metadata only: does not affect scoring (computed above from `active`).
@@ -322,9 +333,12 @@ async function scan(options: RunScanOptions): Promise<ScanResult> {
   // 14b. What was really analysed, for the gates: how many files at least one scanner read, and
   // which scanners could read none of theirs. A file skipped for its language is not a failure.
   result.summary.files_analysed = new Set(analysed.map((a) => a.file_path)).size
+  // Neither is a file without any markup: there was nothing in it to find. Nor one that could not
+  // be read: the scanner never had it.
+  const notItsFault = new Set([...files.filter((f) => !f.content.includes('<')), ...unread].map((f) => f.path))
   result.scanner_failures = scanners
     .filter((s) => failedScanners.has(s.name)
-      || (!analysing.has(s.name) && unchecked.some((u) => u.scanner === s.name && u.reason !== 'language_skipped')))
+      || (!analysing.has(s.name) && unchecked.some((u) => u.scanner === s.name && u.reason !== 'language_skipped' && !notItsFault.has(u.file_path))))
     .map((s) => s.name)
     .sort()
 

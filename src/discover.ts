@@ -91,6 +91,7 @@ export async function discoverFiles(
   rootPath: string,
   options: ScanOptions,
   diagnostics?: string[],
+  unread?: Pick<FileEntry, 'path' | 'type'>[], // filled with the files that could not be read
 ): Promise<FileEntry[]> {
   const includePatterns = options.include_patterns.length > 0
     ? options.include_patterns
@@ -123,8 +124,11 @@ export async function discoverFiles(
         content,
         type,
       })
-    } catch {
-      // Skip unreadable files
+    } catch (error) {
+      // The other files are still scanned, and the result says that this one was not.
+      const code = (error as NodeJS.ErrnoException).code
+      unread?.push({ path: relativePath, type: fileTypeForPath(relativePath) })
+      diagnostics?.push(`[discovery] ${relativePath} could not be read and was not checked${code ? ` (${code})` : ''}`)
     }
   }
 
