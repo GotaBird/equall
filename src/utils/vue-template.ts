@@ -76,6 +76,11 @@ export function vueTemplateParseFailed(content: string): boolean {
   return /<template[\s>]/.test(content) && parseTemplate(content) === null
 }
 
+// Is the template written in another language than HTML (pug)? It holds no markup to read.
+export function hasNonHtmlTemplate(content: string): boolean {
+  return /<template\s[^>]*\blang\s*=\s*["']?(?!html\b)\w/.test(content)
+}
+
 const isSelfClosingHtml = (node: any): boolean =>
   node.startTag.selfClosing && !node.endTag && node.namespace === HTML_NS && !VOID.has(node.name)
 

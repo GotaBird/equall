@@ -160,6 +160,8 @@ diff.new_issues      // counted violations the change introduced
 diff.new_review_only // introduced, but static analysis cannot confirm them
 diff.legacy_issues   // already there before the change
 diff.new_ignored     // silenced by a comment the change added, never counted
+diff.unchecked       // changed files a scanner could not check
+diff.unchecked_legacy // the ones it already could not check before the change
 ```
 
 Disk scans also carry `routes` — the URL patterns the project's file-based routing defines

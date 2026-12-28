@@ -5,7 +5,16 @@ import type {
   CriterionCoverage,
   CoverageStatus,
   ReclassifiedRule,
+  UncheckedFile,
 } from './types.js'
+
+// How many files could not be fully checked. A page whose only gap is its reading level, skipped
+// because it is not in English, is not one of them.
+export function countNotFullyChecked(unchecked: UncheckedFile[] = []): number {
+  return new Set(unchecked
+    .filter((u) => u.reason !== 'language_skipped' || u.scanner !== 'readability')
+    .map((u) => u.file_path)).size
+}
 
 // Honest coverage (T1.3): classify every criterion the active scanners are CAPABLE of
 // by whether it was genuinely exercised on THIS scan's files.

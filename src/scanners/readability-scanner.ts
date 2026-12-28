@@ -87,8 +87,8 @@ export class ReadabilityScanner implements ScannerAdapter {
           continue
         }
 
-        // Read, even when it turns out to hold too little text to grade.
-        context.analysed?.push({ scanner: this.name, file_path: file.path })
+        // Called once nothing can fail any more. A file with too little text to grade was read.
+        const markAnalysed = () => context.analysed?.push({ scanner: this.name, file_path: file.path })
 
         $(BLOCK_TAGS_SELECTOR).each(function() {
           $(this).prepend(' ')
@@ -96,12 +96,18 @@ export class ReadabilityScanner implements ScannerAdapter {
         })
 
         const text = $.root().text().replace(/\s+/g, ' ').trim()
-        if (!text) continue
+        if (!text) {
+          markAnalysed()
+          continue
+        }
 
         // Noise gate: skip files with very little text (e.g. logic-heavy components with a few labels)
         // Readability formulas are statistically invalid on very short texts (smog expects 30+ sentences, but overall formulas need at least 30 words)
         const wordCount = text.split(' ').length
-        if (wordCount < 30) continue
+        if (wordCount < 30) {
+          markAnalysed()
+          continue
+        }
 
         const scores: Record<string, number | null> = {
           'Flesch-Kincaid': textReadability.fleschKincaidGrade(text),
@@ -161,6 +167,7 @@ export class ReadabilityScanner implements ScannerAdapter {
             suggestion: `Consider simplifying the text. Breakdown:\n${breakdown}`,
           })
         }
+        markAnalysed()
       } catch (error) {
         context.unchecked?.push({ scanner: this.name, file_path: file.path, reason: 'analysis_error' })
         context.diagnostics?.push(`[readability] ${file.path} could not be analysed: ${errorText(error)}`)

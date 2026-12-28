@@ -1,5 +1,5 @@
 import { ONE_LEVEL_BRACE_EXPR } from './fingerprint.js'
-import { extractVueTemplate } from './vue-template.js'
+import { extractVueTemplate, hasNonHtmlTemplate } from './vue-template.js'
 import { neutralizeCommentMarkup } from './js-comments.js'
 import { delimitedBlocks, firstTemplateContent, replaceBlocks, returnedMarkup } from './markup-scan.js'
 
@@ -93,8 +93,7 @@ export function extractHtml(content: string, type: string, options: ExtractOptio
     // the first-template regex; the scan reports such a file as not fully checked.
     const template = extractVueTemplate(content, { prose: options.prose === true, markSource: mark })
     if (template !== null) return neutralize(template)
-    // A template in another language (pug) holds no markup to read.
-    if (/<template\s[^>]*\blang\s*=\s*["']?(?!html\b)\w/.test(content)) return ''
+    if (hasNonHtmlTemplate(content)) return ''
     const fallback = firstTemplateContent(content)
     return neutralize(fallback ? content.slice(...fallback) : '')
   }

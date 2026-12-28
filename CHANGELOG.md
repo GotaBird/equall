@@ -28,6 +28,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   already had is a warning and does not block. In CI, a job that runs `--min-score` on a package
   without any UI file used to pass and now exits `2`: remove the option there.
 - **`unchecked` also lists every file of a scanner that failed outright.**
+- **A Vue file whose template is not written in HTML is listed as `language_skipped`** in
+  `unchecked`, instead of `parse_error`. It is still counted among the files that could not be
+  fully checked, but it is not a failure: the score and `--min-score` still apply to the others.
 
 ### Fixed
 

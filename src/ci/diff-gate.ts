@@ -1,4 +1,5 @@
 import type { EquallIssue, Severity, UncheckedFile } from '../types.js'
+import { countNotFullyChecked } from '../coverage.js'
 import type { DiffScanResult } from '../diff-scan.js'
 import { cleanMessage } from '../output/terminal.js'
 import { formatDiffGuardrail } from '../diff-scan.js'
@@ -62,8 +63,8 @@ export function crashText(result: DiffScanResult): string {
 
 // What a passing check must add when changed files were not fully checked ('' when none).
 export function uncheckedText(result: DiffScanResult): string {
-  const n = new Set((result.unchecked ?? []).filter((u) => u.reason !== 'language_skipped').map((u) => u.file_path)).size
-  return n > 0 ? ` ${n} changed file(s) could not be fully checked: this result covers the others.` : ''
+  const n = countNotFullyChecked(result.unchecked)
+  return n > 0 ? ` ${n} changed file(s) could not be fully checked: new violations in them may be missing.` : ''
 }
 
 // With --fail-on: 1 when the change introduced a counted violation at or above it, 2 when none

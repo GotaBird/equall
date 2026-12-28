@@ -10,7 +10,7 @@ import { fingerprint } from './utils/fingerprint.js'
 import { errorText } from './utils/error-text.js'
 import { trimCommentEnd } from './utils/text-trim.js'
 import { isDocumentUnit } from './utils/html-extract.js'
-import { clearVueTemplateCache, vueTemplateParseFailed, vueRawTextSwallow } from './utils/vue-template.js'
+import { clearVueTemplateCache, hasNonHtmlTemplate, vueTemplateParseFailed, vueRawTextSwallow } from './utils/vue-template.js'
 import { partitionPageLevelIssues, summarizeReclassified } from './rules/page-level.js'
 import { mergeCrossEngineDuplicates } from './rules/equivalence.js'
 import { detectRoutes, type RouteDetection } from './routes.js'
@@ -189,8 +189,12 @@ export async function runScan(options: RunScanOptions = {}): Promise<ScanResult>
   const vueReaders = scannersUsed.map((s) => s.name).filter((name) => scanners.find((sc) => sc.name === name)?.fileTypes.includes('vue'))
   for (const file of files) {
     if (file.type !== 'vue' || !vueTemplateParseFailed(file.content)) continue
-    for (const scanner of vueReaders) unchecked.push({ scanner, file_path: file.path, reason: 'parse_error' })
-    diagnostics.push(`[vue] ${file.path}: the template could not be parsed; it was read with a fallback that may miss part of the markup`)
+    // A template in another language is not read at all: that is a skip, not a failure.
+    const skipped = hasNonHtmlTemplate(file.content)
+    for (const scanner of vueReaders) unchecked.push({ scanner, file_path: file.path, reason: skipped ? 'language_skipped' : 'parse_error' })
+    diagnostics.push(skipped
+      ? `[vue] ${file.path} skipped: its template is not written in HTML`
+      : `[vue] ${file.path}: the template could not be parsed; it was read with a fallback that may miss part of the markup`)
   }
   for (const file of files) {
     if (file.type === 'vue' && vueReaders.includes('axe-core') && vueRawTextSwallow(file.content)) {
@@ -293,7 +297,7 @@ export async function runScan(options: RunScanOptions = {}): Promise<ScanResult>
     a.file_path.localeCompare(b.file_path) || a.scanner.localeCompare(b.scanner) || a.reason.localeCompare(b.reason))
 
   // 14b. What was really analysed, for the gates: how many files at least one scanner read, and
-  // which scanners could read none of theirs. A page skipped for its language is not a failure.
+  // which scanners could read none of theirs. A file skipped for its language is not a failure.
   result.summary.files_analysed = new Set(analysed.map((a) => a.file_path)).size
   result.scanner_failures = scanners
     .filter((s) => failedScanners.has(s.name)

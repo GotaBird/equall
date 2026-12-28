@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { runDiffScan } from '../diff-scan.js'
 import { computeDiffExitCode, formatStepSummary } from '../ci/diff-gate.js'
+import { countNotFullyChecked } from '../coverage.js'
 import { computeExitCode } from '../exit-code.js'
 import { runScan } from '../scan.js'
 import type { ScanResult } from '../types.js'
@@ -69,7 +70,8 @@ describe('automated passes', () => {
   it('are not given on a page too deep for axe-core', async () => {
     const r = await scan({ 'deep.html': '<main><img src="a.png">' + '<div>'.repeat(3000) + '</main>' })
     expect(passed(r)).not.toContain('1.1.1')
-    expect(r.scanner_failures).toContain('axe-core')
+    expect(r.scanner_failures).toEqual(['axe-core', 'readability'])
+    expect(r.summary.files_analysed).toBe(1) // error-identification reads it
   }, 60_000)
 
   it.each([
@@ -135,6 +137,32 @@ describe('a scanner that could not parse any of its files', () => {
     const r = await scan({ 'fr.html': `<html lang="fr"><body><p>${'Bonjour tout le monde. '.repeat(20)}</p></body></html>` })
     expect(r.unchecked).toContainEqual({ scanner: 'readability', file_path: 'fr.html', reason: 'language_skipped' })
     expect(r.scanner_failures).toEqual([])
+  })
+})
+
+describe('a Vue template in another language in a project that has other files', () => {
+  const PUG = '<template lang="pug">\ndiv\n  img(src="a")\n</template>'
+
+  it('is listed as skipped, and the score gate still works', async () => {
+    const alone = await scan({ 'Bad.tsx': BAD })
+    const r = await scan({ 'Bad.tsx': BAD, 'P.vue': PUG })
+    expect(r.score).toBe(alone.score)
+    expect(r.scanner_failures).toEqual([])
+    expect([computeExitCode(r, 0), computeExitCode(r, 100)]).toEqual([0, 1])
+    expect(r.unchecked).toEqual(['axe-core', 'error-identification', 'readability'].map((scanner) =>
+      ({ scanner, file_path: 'P.vue', reason: 'language_skipped' })))
+    expect(r.diagnostics).toContain('[vue] P.vue skipped: its template is not written in HTML')
+    expect(countNotFullyChecked(r.unchecked)).toBe(1)
+  })
+
+  it('still gives no score when it is the only file', async () => {
+    const r = await scan({ 'P.vue': PUG })
+    expect(r.summary.files_analysed).toBe(0)
+    expect(computeExitCode(r, 0)).toBe(2)
+  })
+
+  it('does not count a page whose reading level is not graded', () => {
+    expect(countNotFullyChecked([{ scanner: 'readability', file_path: 'fr.html', reason: 'language_skipped' }])).toBe(0)
   })
 })
 

@@ -1,5 +1,6 @@
 import type { ScanResult, EquallIssue, Severity, WcagLevel, WcagStandard, ConformanceVerdict } from '../types.js'
 import { getCriteriaForStandardLevel, getCriterion } from '../wcag-catalog.js'
+import { countNotFullyChecked } from '../coverage.js'
 import { isBeyondTarget } from '../scoring/score.js'
 import { sanitizeIgnoreReason } from '../utils/ignore-reason.js'
 import { BOLD, GRAY, RESET, RED, YELLOW, GREEN, CYAN, WHITE, BG_RED, BG_YELLOW, BG_GREEN, setColorEnabled } from './color.js'
@@ -235,9 +236,9 @@ export function printResult(result: ScanResult, options: PrintOptions = {}): voi
     console.log(`  ${YELLOW}${result.scanner_failures.join(', ')} failed and checked nothing: what they would have found is missing.${RESET}`)
   }
   // Next to the score: what it does not cover.
-  const partial = new Set((result.unchecked ?? []).filter((u) => u.reason !== 'language_skipped').map((u) => u.file_path)).size
+  const partial = countNotFullyChecked(result.unchecked)
   if (partial > 0) {
-    console.log(`  ${YELLOW}${partial} of ${result.summary.files_scanned} files could not be fully checked: findings may be missing from the score, and the verdicts cover the others.${RESET}`)
+    console.log(`  ${YELLOW}${partial} of ${result.summary.files_scanned} files could not be fully checked: findings may be missing from the score and from the verdicts.${RESET}`)
   }
   console.log(`  ${verdict.failing > 0 ? RED : GRAY}${verdict.line}${RESET}`)
   console.log()
