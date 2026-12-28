@@ -6,13 +6,15 @@ import type {
   CoverageStatus,
   ReclassifiedRule,
   UncheckedFile,
+  WcagLevel,
 } from './types.js'
 
-// How many files could not be fully checked. A page whose only gap is its reading level, skipped
-// because it is not in English, is not one of them.
-export function countNotFullyChecked(unchecked: UncheckedFile[] = []): number {
+// How many files could not be fully checked. The reading level (3.1.5, AAA) is skipped on a page
+// that is not in English: a gap for a AAA target, where 3.1.5 has a verdict and loses its
+// support, and outside the question for any other target.
+export function countNotFullyChecked(unchecked: UncheckedFile[] = [], target: WcagLevel = 'AA'): number {
   return new Set(unchecked
-    .filter((u) => u.reason !== 'language_skipped' || u.scanner !== 'readability')
+    .filter((u) => target === 'AAA' || u.reason !== 'language_skipped' || u.scanner !== 'readability')
     .map((u) => u.file_path)).size
 }
 

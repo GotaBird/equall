@@ -18,10 +18,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
-- **What was not analysed no longer reads as a pass.** A criterion is `pass_automated` only when
-  a scanner that covers it analysed at least one file. A folder with nothing to scan, or with only
-  empty files, no longer reads as conformant, and the terminal report shows no score for it. When
-  some files could not be fully checked, their number is printed next to the score.
+- **What was not analysed no longer reads as a pass.** A scanner that analysed no file supports no
+  criterion. A folder with nothing to scan, or with only empty files, no longer reads as conformant,
+  and the terminal report shows no score for it. When some files could not be fully checked, their
+  number is printed next to the score.
 - **Exit code `2` now also means that the check could not be evaluated.** It used to mean a usage or
   tool error only. `--min-score` exits `2` when no file could be analysed, when a scanner failed, or
   when the only files with markup cannot be parsed. `--fail-on` exits `2` when the change makes a
@@ -37,7 +37,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `--min-score` exits `2` there.
 - **A Vue file whose template is not written in HTML is listed as `language_skipped`** in
   `unchecked`, instead of `parse_error`. It is still counted among the files that could not be
-  fully checked, but it is not a failure: the score and `--min-score` still apply to the others.
+  fully checked, but the scan did not fail: the score and `--min-score` still apply to the others.
+  The criteria that needed this file no longer read `Supports (automated)`.
 - **axe-core now reads all the markup of a JSX or TSX file.** It used to read only the first
   `return ( … )`, up to the first closing parenthesis that ends a line or a block. Arrow
   functions without a `return`, components after a helper, and everything after a handler, a
@@ -64,8 +65,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   check a linked folder, scan it directly.
 - **A criterion no longer reads `Supports (automated)` when a file was left unchecked.** If a scanner
   that covers the criterion could not check one of the files, the verdict is `Not evaluated`, and
-  its reason points to `unchecked`. Failures and the score do not change.
-
+  its reason points to `unchecked`. This also holds when another scanner covers the criterion and
+  read every file. In the JSON result, `coverage` marks these criteria `partial`,
+  `summary.criteria_tested` is shorter, and `conformance_level` reads `None` when no criterion is
+  left fully tested. Failures and the score do not change. `--verbose` and `--show-manual` say
+  which criteria are concerned.
 - **Two lint rules no longer count as WCAG failures: `no-autofocus` and `prefer-tag-over-role`.** WCAG
   allows both practices. Like `no-redundant-roles`, they are now minor best practices: listed as
   advice, outside the score and the verdicts, and without effect on `--fail-on`. Their
@@ -79,13 +83,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 **Before upgrading**, expect the findings and the score of a React or Astro project to change with
 the same code. The score can go down, because axe-core reads markup it used to miss, or up, because
-two lint rules no longer count and a label counts once. 3.3.2 is no longer `Supports (automated)`.
-A consumer that tracks issues by fingerprint will see some findings of axe-core in JSX and TSX files, mostly
-those to review, leave or get a new fingerprint: the ones whose markup was cut or misread
-before. The others keep theirs. When a finding of axe-core is matched with one of the lint rules,
-its old fingerprint is in `merged_fingerprints`. The lint findings keep their own, except the second
-finding of a label, as said above. A CI job that reads the exit code gets `2` instead of `1` when an
-option is invalid.
+two lint rules no longer count and a label counts once. Fewer criteria read `Supports (automated)`:
+3.3.2 no longer does, and one unchecked file is enough to remove it from the criteria that needed
+this file. `conformance_level` can then read `None` instead of `AA`. A consumer that tracks issues
+by fingerprint will see some findings of axe-core in JSX and TSX files, mostly those to review,
+leave or get a new fingerprint: the ones whose markup was cut or misread before. The others keep
+theirs. When a finding of axe-core is matched with one of the lint rules, its old fingerprint is in
+`merged_fingerprints`. The lint findings keep their own, except the second finding of a label, as
+said above. A CI job that reads the exit code gets `2` instead of `1` when an option is invalid.
 
 ### Fixed
 

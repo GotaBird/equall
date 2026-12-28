@@ -26,7 +26,9 @@ export const VERDICT_VPAT_MAP: Record<ConformanceVerdict, string> = {
 
 const REASON_ASSISTED =
   'Partially testable by static analysis — confirm with a rendered/assisted check (e.g. contrast in context).'
-const REASON_UNCHECKED_FILES =
+// The verdict is `not_tested_assisted` for want of a better one, but no assisted check is needed:
+// the terminal tells these criteria apart by this reason.
+export const REASON_UNCHECKED_FILES =
   'Some files could not be checked for this criterion (see `unchecked`), so a failure in them would be missed.'
 const REASON_MANUAL =
   'No automated coverage on this scan — verify manually (keyboard, screen reader, human review).'
