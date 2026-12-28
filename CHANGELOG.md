@@ -68,6 +68,10 @@ its old fingerprint is in `merged_fingerprints`. The lint findings keep their ow
 
 ### Fixed
 
+- **`--no-readability` also applies with `--diff`.** The option was ignored there. `runDiffScan`
+  accepts `disableScanners`, as `runScan` does.
+- **The diff report counts each file that was not checked once.** It used to count it once per
+  scanner.
 - **One file that makes a lint rule fail no longer removes the lint findings of the others.** That
   file is listed in `unchecked`, and the other files keep their findings. The score can go down on
   a project where these findings were missing.

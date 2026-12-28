@@ -1,6 +1,6 @@
 import type { EquallIssue, Severity } from '../types.js'
 import type { DiffScanResult } from '../diff-scan.js'
-import { formatDiffGuardrail } from '../diff-scan.js'
+import { countUncheckedFiles, formatDiffGuardrail } from '../diff-scan.js'
 import { crashedFiles, crashText, gatingIssues, uncheckedText } from '../ci/diff-gate.js'
 import { BOLD, GRAY, RESET, RED, YELLOW, GREEN, setColorEnabled } from './color.js'
 import { printable, printableText } from './printable.js'
@@ -74,7 +74,7 @@ export function printDiffResult(raw: DiffScanResult, options: PrintDiffOptions):
   }
   if (result.unchecked.length > 0) {
     // A file a scanner could not analyse is a blind spot: never let a passing check hide it.
-    console.log(`  ${YELLOW}${result.unchecked.length} changed file(s) not checked — the scanner could not analyse them, so their findings are unknown:${RESET}`)
+    console.log(`  ${YELLOW}${countUncheckedFiles(result)} changed file(s) not checked — the scanner could not analyse them, so their findings are unknown:${RESET}`)
     for (const u of result.unchecked) console.log(`    ${GRAY}${u.file_path} (${u.scanner}: ${u.reason})${RESET}`)
   }
   if (result.excluded.length > 0) {
