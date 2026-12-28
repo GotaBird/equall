@@ -26,6 +26,10 @@ export const VERDICT_VPAT_MAP: Record<ConformanceVerdict, string> = {
 
 const REASON_ASSISTED =
   'Partially testable by static analysis — confirm with a rendered/assisted check (e.g. contrast in context).'
+// The verdict is `not_tested_assisted` for want of a better one, but no assisted check is needed:
+// the terminal tells these criteria apart by this reason.
+export const REASON_UNCHECKED_FILES =
+  'Some files could not be checked for this criterion (see `unchecked`), so a failure in them would be missed.'
 const REASON_MANUAL =
   'No automated coverage on this scan — verify manually (keyboard, screen reader, human review).'
 // 4.1.1 Parsing (WCAG 2.1 only, obsolete) — fixed pass under the wcag21 view.
@@ -42,7 +46,8 @@ export function computeConformance(
   targetLevel: WcagLevel,
   standard: WcagStandard,
   issues: EquallIssue[],
-  coverage: CoverageReport
+  coverage: CoverageReport,
+  notFullyChecked: ReadonlySet<string> = new Set() // `partial` only because files were left unchecked
 ): CriterionConformance[] {
   // Failing set: counted issues only. Ignored ones are accepted exceptions (below), and
   // review-only ones could not be confirmed statically, so neither makes a criterion fail.
@@ -118,7 +123,7 @@ export function computeConformance(
       return { ...base, verdict: 'not_verifiable_on_this_scan', reason: reclassifiedReason.get(id) }
     }
     if (statusByCriterion.get(id) === 'partial') {
-      return { ...base, verdict: 'not_tested_assisted', reason: REASON_ASSISTED }
+      return { ...base, verdict: 'not_tested_assisted', reason: notFullyChecked.has(id) ? REASON_UNCHECKED_FILES : REASON_ASSISTED }
     }
     return { ...base, verdict: 'not_tested_manual', reason: REASON_MANUAL }
   })

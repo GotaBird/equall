@@ -308,12 +308,9 @@ export class AxeScanner implements ScannerAdapter {
       let lineIndex: LineIndex | undefined
       let componentIndex: ComponentSource | undefined
       let domCounts: Map<string, number> | undefined
-      const locate = (node: { target?: unknown[]; element?: unknown }): SourceLocation | null => {
+      const locate = (el: Element | null): SourceLocation | null => {
         try {
-          // Shadow DOM / iframe targets are arrays: not resolvable to a source tag.
-          if (typeof node.target?.[0] !== 'string') return null
-          const el = node.element as Element | undefined
-          if (!el || el.ownerDocument !== document) return null
+          if (!el) return null
           if (!componentSource) {
             lineIndex ??= new LineIndex(source)
             return locateHtmlElement(dom.nodeLocation(el)?.startOffset, el.localName, source, prefixLength, lineIndex)
@@ -337,12 +334,13 @@ export class AxeScanner implements ScannerAdapter {
         const derivedPour = pour ?? (criteria[0] ? pourFromCriterion(criteria[0]) : null)
 
         for (const node of violation.nodes) {
+          const el = reportedElement(node, document)
           const reviewReason = STYLESHEET_DEPENDENT_RULES.has(violation.id)
             ? REVIEW_REASON_STYLESHEET
             : componentSource
-              ? componentReviewReason(violation.id, node, document, unverifiable)
+              ? componentReviewReason(violation.id, el, unverifiable)
               : null
-          const location = locate(node)
+          const location = locate(el)
           issues.push({
             scanner: 'axe-core',
             scanner_rule_id: violation.id,
@@ -373,7 +371,7 @@ export class AxeScanner implements ScannerAdapter {
   }
 }
 
-// Run axe on a document that nothing edits any more. Exported for tests, not part of the API.
+// Run axe on a document that nothing edits any more.
 //
 // A fresh axe-core is injected into THIS document's window (the injection pattern axe is
 // designed for) rather than using the module instance. axe keeps global state and resets it
@@ -386,8 +384,7 @@ export class AxeScanner implements ScannerAdapter {
 // state, console.error, is handled by acquireConsoleFilter).
 // It is injected through jsdom's VM context (its documented way to run code in the window),
 // from one script compiled once, rather than by evaluating the source string.
-export async function runAxe(dom: JSDOM, runTags: string[]) {
-  freezeChildLists(dom)
+async function runAxe(dom: JSDOM, runTags: string[]) {
   // jsdom has no layout, so nothing is ever at a point. Without this answer, axe's own fallback
   // throws, and every rule that asks loses its findings.
   Object.defineProperty(dom.window.Document.prototype, 'elementsFromPoint', { configurable: true, value: () => [] })
@@ -401,49 +398,28 @@ export async function runAxe(dom: JSDOM, runTags: string[]) {
       values: runTags,
     },
     resultTypes: ['violations'],
-    // Hand back each reported element itself (next to its selector), so locating it in
-    // the source needs no selector lookup per finding.
+    // Hand back each reported element itself, and build no CSS selector for it: nothing reads
+    // one, and building it fails on a tag name that is not a valid selector (`<Select<Item>>`
+    // in TSX), which loses every finding of the file.
     elementRef: true,
+    selectors: false,
   })
 }
 
-// Make `children` return a plain array, built once per element, in this document's window.
-// axe reads the children of an element's parent for each finding, and jsdom's live collection
-// searches the whole list by name on every property read: with many findings under one parent,
-// those reads took nearly all of the scan time. Safe only while no element is added, removed or
-// moved under a parent whose list has been read, until the last selector is used: a stale list
-// would give wrong selectors. The scanned scripts never run, and axe does not do it today;
-// axe-large-files.test.ts fails if a later axe-core does.
-function freezeChildLists(dom: JSDOM): void {
-  const lists = new WeakMap<ParentNode, readonly Element[]>()
-  for (const { prototype } of [dom.window.Element, dom.window.Document]) {
-    Object.defineProperty(prototype, 'children', {
-      configurable: true,
-      enumerable: true,
-      get(this: ParentNode): readonly Element[] {
-        let list = lists.get(this)
-        if (!list) {
-          const found: Element[] = []
-          for (let el = this.firstElementChild; el; el = el.nextElementSibling) found.push(el)
-          list = Object.freeze(found) // shared by every reader
-          lists.set(this, list)
-        }
-        return list
-      },
-    })
-  }
+// The element a finding is about, or null when it is not in the scanned document's own tree
+// (inside a frame or a shadow root): such an element cannot be tied to a source tag.
+function reportedElement(node: { element?: unknown }, document: Document): Element | null {
+  const el = node.element as Element | undefined
+  return el && el.getRootNode() === document ? el : null
 }
 
 // Why a finding on component source cannot be confirmed statically, or null when it can.
 function componentReviewReason(
   ruleId: string,
-  node: { target?: unknown[] },
-  document: Document,
+  el: Element | null,
   unverifiable: Set<Element>,
 ): string | null {
   if (!COMPONENT_COUNTED_RULES.has(ruleId)) return REVIEW_REASON_RULE
-  const selector = node.target?.[0]
-  const el = typeof selector === 'string' ? document.querySelector(selector) : null
   if (el && unverifiable.has(el)) return REVIEW_REASON_ELEMENT
   if (ruleId === 'listitem') {
     const parent = el?.parentElement

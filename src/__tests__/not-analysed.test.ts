@@ -74,9 +74,39 @@ describe('automated passes', () => {
     expect(passed(broken)).not.toContain('2.4.3')
   })
 
-  it('are kept when the scanner analysed another file', async () => {
-    const r = await scan({ 'Ok.tsx': 'export const Ok = () => { return (<p>ok</p>) }', 'Broken.tsx': 'export const Broken = () => { return (<a onClick={) }' })
-    expect(passed(r)).toContain('2.4.3')
+  it('are given on a component with type arguments, whose tag name is not a valid selector', async () => {
+    const r = await scan({ 'Filter.tsx': 'export const Filter = () => { return (<Select<Extract<Kind, "one">> column={c}><img src="a.png" /></Select>) }' })
+    expect(r.unchecked).toEqual([])
+    expect(r.issues[0].scanners).toEqual(['eslint-jsx-a11y', 'axe-core'])
+    expect(passed(r)).toContain('2.2.2')
+  })
+
+  it('are not given when the scanner left one file unchecked, and the reason says so', async () => {
+    const r = await scan({ 'Ok.tsx': 'export const Ok = () => { return (<p>ok</p>) }', 'Odd.tsx': ODD })
+    const verdict = (id: string) => r.criterion_conformance!.find((c) => c.criterion === id)!
+    expect(new Set(r.unchecked!.map((u) => u.scanner))).toEqual(new Set(['eslint-jsx-a11y']))
+    expect(verdict('2.4.3')).toMatchObject({ verdict: 'not_tested_assisted', reason: expect.stringContaining('`unchecked`') })
+    expect(r.summary.criteria_tested).not.toContain('2.4.3')
+    // axe-core, the only one to check 2.2.2, read every file.
+    expect(verdict('2.2.2').verdict).toBe('pass_automated')
+    // Both scanners cover 4.1.2: one of them left a file, that is enough.
+    expect(verdict('4.1.2').verdict).toBe('not_tested_assisted')
+    expect(r.coverage!.criteria.find((c) => c.criterion === '4.1.2')).toEqual({ criterion: '4.1.2', status: 'partial', scanners: ['axe-core', 'eslint-jsx-a11y'] })
+    expect(Object.values(r.coverage!.counts).reduce((a, b) => a + b)).toBe(r.coverage!.criteria.length)
+    expect(r.conformance_level).toBe('AA')
+
+    // The terminal gives the cause, not an assisted check to run.
+    const report = printed(() => printResult(r, { color: false, verbose: true, showManual: true }))
+    expect(report).toMatch(/2\.4\.3 .*Not evaluated — files not checked\n/)
+    expect(report).toMatch(/1\.4\.3 .*Not evaluated — assisted\n/)
+    expect(report).toContain('`unchecked` lists the files and why')
+    const [manual, files] = report.slice(report.indexOf('Needs manual review')).split('Files not checked —')
+    expect(manual).toContain('1.4.3')
+    expect(manual).not.toContain('2.4.3')
+    expect(files.split('\n\n')[0]).toContain('2.4.3')
+
+    // Partly tested in any case: the reason stays the one of the criterion.
+    expect(verdict('1.4.3').reason).not.toContain('`unchecked`')
   })
 
   it('are not given on a page too deep for axe-core', async () => {
@@ -243,6 +273,8 @@ describe.skipIf(process.platform === 'win32' || process.getuid?.() === 0)('a fil
     expect(countNotFullyChecked(r.unchecked)).toBe(1)
     expect(r.summary).toMatchObject({ files_scanned: 2, files_analysed: 1 })
     expect(r.scanner_failures).toEqual([])
+    // Every scanner left a file: nothing is supported any more.
+    expect(passed(r)).toEqual([])
     expect(printed(() => printResult(r, { color: false }))).toContain('1 of 2 files could not be fully checked (1 could not be read)')
   })
 
@@ -328,14 +360,30 @@ describe('a Vue template in another language in a project that has other files',
     expect(countNotFullyChecked(r.unchecked)).toBe(1)
   })
 
+  it('takes the support away from every criterion that needed it, down to no level at all', async () => {
+    const OK = '<template><main><p>ok</p></main></template>'
+    expect((await scan({ 'Ok.vue': OK })).conformance_level).toBe('AA')
+    const r = await scan({ 'Ok.vue': OK, 'P.vue': PUG })
+    expect(passed(r)).toEqual([])
+    expect(r.summary.criteria_tested).toEqual([])
+    expect(r).toMatchObject({ conformance_level: 'None', score: 100 })
+    expect(computeExitCode(r, 90)).toBe(0)
+  })
+
   it('still gives no score when it is the only file', async () => {
     const r = await scan({ 'P.vue': PUG })
     expect(r.summary.files_analysed).toBe(0)
     expect(computeExitCode(r, 0)).toBe(2)
   })
 
-  it('does not count a page whose reading level is not graded', () => {
-    expect(countNotFullyChecked([{ scanner: 'readability', file_path: 'fr.html', reason: 'language_skipped' }])).toBe(0)
+  it.each([['AA', false], ['AAA', true]] as const)('counts a page whose reading level is not graded only when the target has 3.1.5 (%s)', async (level, counts) => {
+    const doc = (lang: string) => `<!DOCTYPE html><html lang="${lang}"><head><title>T</title></head><body><main><h1>T</h1><p>Text</p></main></body></html>`
+    const files = [{ path: 'en.html', content: doc('en') }, { path: 'fr.html', content: doc('fr') }]
+    const r = await runScan({ files, level })
+    expect(r.unchecked).toEqual([{ scanner: 'readability', file_path: 'fr.html', reason: 'language_skipped' }])
+    expect(r.criterion_conformance!.find((c) => c.criterion === '3.1.5')?.verdict).toBe(counts ? 'not_tested_assisted' : undefined)
+    const report = printed(() => printResult(r, { color: false, targetLevel: level }))
+    expect(report.includes('1 of 2 files could not be fully checked')).toBe(counts)
   })
 })
 

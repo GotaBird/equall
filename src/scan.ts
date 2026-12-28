@@ -3,7 +3,7 @@ import { resolve } from 'node:path'
 import { discoverFiles, fileTypeForPath, sanitizeVirtualPath } from './discover.js'
 import { getAvailableScanners } from './scanners/index.js'
 import { computeScanResult } from './scoring/score.js'
-import { computeCoverage, honestTestedCriteria } from './coverage.js'
+import { computeCoverage, honestTestedCriteria, withUncheckedFiles } from './coverage.js'
 import { computeConformance } from './conformance/index.js'
 import { computeConfidenceFlags } from './confidence/index.js'
 import { getCriteriaForStandardLevel } from './wcag-catalog.js'
@@ -274,7 +274,10 @@ async function scan(options: RunScanOptions): Promise<ScanResult> {
   // Computed BEFORE scoring so the genuinely-exercised set feeds the honest
   // criteria_tested + POUR n/a gating. The reclassified summary is what honestTestedCriteria
   // subtracts (page-level rules that can't be verified on a fragment).
-  const coverage = computeCoverage(scanners, files, failedScanners, analysing)
+  // `unchecked` is complete here: every file a scanner could not read is already in it.
+  const ifAllChecked = computeCoverage(scanners, files, failedScanners, analysing)
+  const coverage = withUncheckedFiles(ifAllChecked, unchecked)
+  const notFullyChecked = new Set(ifAllChecked.auto_criteria.filter((c) => !coverage.auto_criteria.includes(c)))
   coverage.reclassified = summarizeReclassified(reclassified)
   const exercised = honestTestedCriteria(coverage, coverage.reclassified)
 
@@ -306,7 +309,7 @@ async function scan(options: RunScanOptions): Promise<ScanResult> {
   // above. Same additive-attach pattern as coverage (absent on the early-return paths).
   // Pass ALL issues (active + ignored) so conformance can count accepted_exceptions per criterion;
   // it re-filters to active for the failing set, so the ignored ones never become failures.
-  result.criterion_conformance = computeConformance(scanOptions.wcag_level, scanOptions.standard ?? 'wcag22', result.issues, coverage)
+  result.criterion_conformance = computeConformance(scanOptions.wcag_level, scanOptions.standard ?? 'wcag22', result.issues, coverage, notFullyChecked)
 
   // 12. Stamp the standard the conformance view was rendered against.
   result.standard = scanOptions.standard ?? 'wcag22'
