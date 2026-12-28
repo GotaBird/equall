@@ -1,3 +1,4 @@
+import { parserNotice } from './utils/parsers.js'
 import { resolve } from 'node:path'
 import { discoverFiles, fileTypeForPath, sanitizeVirtualPath } from './discover.js'
 import { getAvailableScanners } from './scanners/index.js'
@@ -118,7 +119,7 @@ async function scan(options: RunScanOptions): Promise<ScanResult> {
   const inMemory = options.files != null
   const files = inMemory
     ? buildFileEntries(options.files!, rootPath)
-    : await discoverFiles(rootPath, scanOptions)
+    : await discoverFiles(rootPath, scanOptions, diagnostics)
 
   // 1b. File-based route detection — disk mode only (a buffer has no project tree to
   // derive routes from). Runs BEFORE the early returns: a Pages-Router project of plain
@@ -304,6 +305,8 @@ async function scan(options: RunScanOptions): Promise<ScanResult> {
   // attached ([] when none) for a stable JSON shape.
   result.confidence_flags = confidenceFlags(files, diagnostics)
 
+  const notice = parserNotice()
+  if (notice) diagnostics.push(notice)
   // An empty file holds nothing to check: no finding can be missing from it, so it is not
   // `unchecked`, but no scanner counts it as analysed either.
   for (const file of files) {
