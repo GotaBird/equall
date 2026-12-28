@@ -62,6 +62,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   outside the folder is an error. `equall ignore` does not add a comment through a link. To
   check a linked folder, scan it directly.
 
+- **A criterion no longer reads `Supports (automated)` when a file was left unchecked.** If a scanner
+  that covers the criterion could not check one of the files, the verdict is `Not evaluated`, and
+  its reason points to `unchecked`. Failures and the score do not change.
+
 **Before upgrading**, expect new findings on React projects, and a lower score on some. A consumer
 that tracks issues by fingerprint will see some findings of axe-core in JSX and TSX files, mostly
 those to review, leave or get a new fingerprint: the ones whose markup was cut or misread

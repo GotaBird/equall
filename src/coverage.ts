@@ -62,6 +62,10 @@ export function computeCoverage(
     return { criterion, status, scanners: coverers }
   })
 
+  return report(criteria)
+}
+
+function report(criteria: CriterionCoverage[]): CoverageReport {
   const counts: Record<CoverageStatus, number> = { auto: 0, partial: 0, manual: 0 }
   for (const c of criteria) counts[c.status]++
 
@@ -70,6 +74,14 @@ export function computeCoverage(
     counts,
     auto_criteria: criteria.filter((c) => c.status === 'auto').map((c) => c.criterion),
   }
+}
+
+// A scanner that left a file unchecked did not fully test its criteria: a failure can hide in that
+// file. They become `partial`, however many files were checked.
+export function withUncheckedFiles(coverage: CoverageReport, unchecked: UncheckedFile[]): CoverageReport {
+  const incomplete = new Set(unchecked.map((u) => u.scanner))
+  return report(coverage.criteria.map((c) =>
+    c.status === 'auto' && c.scanners.some((s) => incomplete.has(s)) ? { ...c, status: 'partial' } : c))
 }
 
 // The honest "criteria_tested" set — the criteria genuinely EXERCISED on this

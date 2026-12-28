@@ -63,9 +63,16 @@ describe('automated passes', () => {
     expect(passed(broken)).not.toContain('2.4.3')
   })
 
-  it('are kept when the scanner analysed another file', async () => {
-    const r = await scan({ 'Ok.tsx': 'export const Ok = () => { return (<p>ok</p>) }', 'Broken.tsx': 'export const Broken = () => { return (<a onClick={) }' })
-    expect(passed(r)).toContain('2.4.3')
+  it('are not given when the scanner left one file unchecked, and the reason says so', async () => {
+    const r = await scan({ 'Ok.tsx': 'export const Ok = () => { return (<p>ok</p>) }', 'Odd.tsx': ODD })
+    const verdict = (id: string) => r.criterion_conformance!.find((c) => c.criterion === id)!
+    expect(new Set(r.unchecked!.map((u) => u.scanner))).toEqual(new Set(['eslint-jsx-a11y']))
+    expect(verdict('2.4.3')).toMatchObject({ verdict: 'not_tested_assisted', reason: expect.stringContaining('`unchecked`') })
+    expect(r.summary.criteria_tested).not.toContain('2.4.3')
+    // axe-core, the only one to check 2.2.2, read every file.
+    expect(verdict('2.2.2').verdict).toBe('pass_automated')
+    // Partly tested in any case: the reason stays the one of the criterion.
+    expect(verdict('1.4.3').reason).not.toContain('`unchecked`')
   })
 
   it('are not given on a page too deep for axe-core', async () => {
