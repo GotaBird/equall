@@ -9,6 +9,7 @@ export const ONE_LEVEL_BRACE_EXPR = '\\{(?:[^{}]|\\{[^{}]*\\})*\\}'
 
 // Rules now reported as best practices that used to count against a criterion. Their identity
 // keeps that criterion, so that a finding someone tracks or has ignored stays the same finding.
+// It applies by rule id, whatever criteria the issue carries: remove the entry of a rule that counts again.
 const IDENTITY_CRITERIA = new Map([
   ['jsx-a11y/no-autofocus', ['2.4.3']],
   ['jsx-a11y/prefer-tag-over-role', ['4.1.2']],

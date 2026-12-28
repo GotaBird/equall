@@ -1,5 +1,13 @@
+import { execFileSync } from 'node:child_process'
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
+import { computeDiffExitCode } from '../ci/diff-gate.js'
+import { runDiffScan } from '../diff-scan.js'
 import { scanBuffer } from '../scan.js'
+import { EslintJsxA11yScanner } from '../scanners/eslint-jsx-a11y-scanner.js'
+import { fingerprint } from '../utils/fingerprint.js'
 import type { ScanResult } from '../types.js'
 
 // Which criteria a lint finding counts against. Each case has a real defect next to it, which
@@ -28,6 +36,34 @@ describe('best practices reported by the lint rules', () => {
     expect(of(other, defect)[0].wcag_criteria).toEqual([criterion])
     expect(failed(other)).toContain(criterion)
     expect(other.score).toBeLessThan(100)
+
+    // Same identity when it is ignored, and for a caller that holds the issue as it was.
+    const ignored = await scanBuffer(page(`{/* equall-ignore-next-line */}\n      ${fine}`), 'Page.tsx')
+    expect(of(ignored, rule)).toHaveLength(1)
+    expect(of(ignored, rule)[0]).toMatchObject({ ignored: true, fingerprint: identity })
+    expect(fingerprint(of(r, rule)[0])).toBe(identity)
+    expect(fingerprint({ ...of(r, rule)[0], wcag_criteria: [criterion] })).toBe(identity)
+  })
+
+  it('are advice in a diff scan, and never fail its gate', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'equall-advice-'))
+    const git = (...args: string[]) => execFileSync('git', ['-c', 'user.email=a@b.c', '-c', 'user.name=t', '-c', 'commit.gpgsign=false', ...args], { cwd: dir })
+    const commit = (body: string) => {
+      writeFileSync(join(dir, 'Page.tsx'), page(body))
+      git('add', '-A')
+      git('commit', '-q', '-m', 'step')
+    }
+    try {
+      git('init', '-q')
+      commit('<p>Text</p>')
+      commit('<div role="dialog" aria-modal="true" aria-label="Terms"><input aria-label="Search" autoFocus /></div>')
+      const r = await runDiffScan({ base: 'HEAD~1', cwd: dir })
+      expect(r.new_issues).toEqual([])
+      expect(r.new_advisory.map((i) => i.scanner_rule_id)).toEqual(expect.arrayContaining(['jsx-a11y/no-autofocus', 'jsx-a11y/prefer-tag-over-role']))
+      expect(computeDiffExitCode(r, 'minor')).toBe(0)
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
   })
 })
 
@@ -40,6 +76,14 @@ describe('a label tied to no field', () => {
     expect(issues[0].fingerprint).toBe('35047788e2dfc703')
     expect(issues[0].merged_fingerprints).toEqual(['a9f4e2b6389e53f7'])
     expect(failed(r)).toEqual(['1.3.1'])
+
+    const ignored = await scanBuffer(page('{/* equall-ignore-next-line */}\n      <label>Name</label>'), 'Page.tsx')
+    expect(of(ignored, 'label-has-associated-control')).toHaveLength(1)
+    expect(of(ignored, 'label-has-associated-control')[0]).toMatchObject({ ignored: true, fingerprint: '35047788e2dfc703', merged_fingerprints: ['a9f4e2b6389e53f7'] })
+  })
+
+  it('leaves 3.3.2 out of what the lint rules cover', () => {
+    expect(new EslintJsxA11yScanner().coveredCriteria).not.toContain('3.3.2')
   })
 
   it.each([

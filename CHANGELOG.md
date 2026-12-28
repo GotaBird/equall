@@ -73,10 +73,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   checks cannot tell that a field lacks a label or instructions for this criterion, so they no
   longer support it. A field without a name still fails 4.1.2.
 
-**Before upgrading**, expect the findings and the score of a React project to change with the same
-code. The score can go down, because axe-core reads markup it used to miss, or up, because two lint
-rules no longer count and a label counts once. 3.3.2 is no longer `Supports (automated)`. A consumer
-that tracks issues by fingerprint will see some findings of axe-core in JSX and TSX files, mostly
+**Before upgrading**, expect the findings and the score of a React or Astro project to change with
+the same code. The score can go down, because axe-core reads markup it used to miss, or up, because
+two lint rules no longer count and a label counts once. 3.3.2 is no longer `Supports (automated)`.
+A consumer that tracks issues by fingerprint will see some findings of axe-core in JSX and TSX files, mostly
 those to review, leave or get a new fingerprint: the ones whose markup was cut or misread
 before. The others keep theirs. When a finding of axe-core is matched with one of the lint rules,
 its old fingerprint is in `merged_fingerprints`. The lint findings keep their own, except the second
