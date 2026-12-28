@@ -233,6 +233,7 @@ export class AxeScanner implements ScannerAdapter {
 
         const issues = await this.scanHtml(html, file.path, runTags, componentSource, file.content, file.type)
         allIssues.push(...issues)
+        context.analysed?.push({ scanner: this.name, file_path: file.path })
       } catch (error) {
         // Skip files that fail — never crash the whole scan, never pass silently: the file
         // was not checked by axe, and the result says so.

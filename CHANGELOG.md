@@ -7,8 +7,30 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **`scanner_failures` and `summary.files_analysed` in the result.** The first names the scanners
+  that crashed on, or could not parse, every file they should have read. The second counts the
+  files at least one scanner analysed. When it is 0, nothing was checked: `score` keeps its value
+  in the JSON (100 when there is no finding), so read `files_analysed` before using it.
+- **`unchecked_legacy` in the diff result** lists the files of `unchecked` where the same scanner
+  already failed on the base version.
+
 ### Changed
 
+- **What was not analysed no longer reads as a pass.** A criterion is `pass_automated` only when
+  a scanner that covers it analysed at least one file. A folder with nothing to scan, or with only
+  empty files, no longer reads as conformant, and the terminal report shows no score for it. When
+  some files could not be fully checked, their number is printed next to the score.
+- **Exit code `2` now also means that the check could not be evaluated.** It used to mean a usage or
+  tool error only. `--min-score` exits `2` when no file could be analysed or when a scanner failed,
+  and `--fail-on` when the change makes a scanner fail on a file. A failure that the base version
+  already had is a warning and does not block. In CI, a job that runs `--min-score` on a package
+  without any UI file used to pass and now exits `2`: remove the option there.
+- **`unchecked` also lists every file of a scanner that failed outright.**
+- **A Vue file whose template is not written in HTML is listed as `language_skipped`** in
+  `unchecked`, instead of `parse_error`. It is still counted among the files that could not be
+  fully checked, but it is not a failure: the score and `--min-score` still apply to the others.
 - **axe-core now reads all the markup of a JSX or TSX file.** It used to read only the first
   `return ( … )`, up to the first closing parenthesis that ends a line or a block. Arrow
   functions without a `return`, components after a helper, and everything after a handler, a
@@ -35,6 +57,11 @@ its old fingerprint is in `merged_fingerprints`. The lint findings keep their ow
 
 ### Fixed
 
+- **One file that makes a lint rule fail no longer removes the lint findings of the others.** That
+  file is listed in `unchecked`, and the other files keep their findings. The score can go down on
+  a project where these findings were missing.
+- **Vue files with a `lang="tsx"` or `lang="jsx"` script are read in full**, and no longer listed in
+  `unchecked`.
 - **Faster scans of some large files.** axe-core read the full list of an element's children
   again and again; each list is now read once. The searches for markup, lint comments, ignore
   comments and image alt texts, and the reading of the source text of lint findings, now take

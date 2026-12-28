@@ -1,5 +1,5 @@
 import { ONE_LEVEL_BRACE_EXPR } from './fingerprint.js'
-import { extractVueTemplate } from './vue-template.js'
+import { extractVueTemplate, hasNonHtmlTemplate } from './vue-template.js'
 import { jsxMarkup } from './jsx-markup.js'
 import { COMPONENT_MARKER, DYNAMIC_MARKER_PREFIX } from './markers.js'
 import { closeHidingElements } from './self-closing.js'
@@ -91,6 +91,7 @@ export function extractHtml(content: string, type: string, options: ExtractOptio
     // the first-template regex; the scan reports such a file as not fully checked.
     const template = extractVueTemplate(content, { prose: options.prose === true, markSource: mark })
     if (template !== null) return neutralize(template)
+    if (hasNonHtmlTemplate(content)) return ''
     const fallback = firstTemplateContent(content)
     return neutralize(fallback ? content.slice(...fallback) : '')
   }

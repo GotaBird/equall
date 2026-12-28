@@ -50,6 +50,9 @@ export interface DiffScanResult {
   // Changed files a scanner could not check at HEAD (parse or analysis error). What that
   // scanner would have found there is unknown, so a passing gate says nothing about them.
   unchecked: UncheckedFile[]
+  // Those of `unchecked` where the same scanner already failed on the base version of the file:
+  // existing debt, so they never block. Optional for older consumers; runDiffScan always sets it.
+  unchecked_legacy?: UncheckedFile[]
   summary: {
     files_changed: number
     files_scanned: number
@@ -306,6 +309,7 @@ export async function runDiffScan(options: DiffScanOptions): Promise<DiffScanRes
   const notTestable: string[] = []
   const excluded: string[] = []
   const unchecked: UncheckedFile[] = []
+  const uncheckedLegacy: UncheckedFile[] = []
   let filesScanned = 0
 
   // Compare occurrence by occurrence, then fold the classified head issues (foldClassified).
@@ -342,7 +346,10 @@ export async function runDiffScan(options: DiffScanOptions): Promise<DiffScanRes
 
     // Whole-file scope: the base version of the SAME path is the reference set.
     const baseContent = file.status === 'A' ? null : await showFile(cwd, mergeBase, file.path)
-    const baseAll = baseContent == null ? [] : (await scanBuffer(baseContent, file.path, scanOptions)).issues
+    const baseResult = baseContent == null ? null : await scanBuffer(baseContent, file.path, scanOptions)
+    const baseAll = baseResult?.issues ?? []
+    uncheckedLegacy.push(...(headResult.unchecked ?? []).filter((u) =>
+      baseResult?.unchecked?.some((b) => b.scanner === u.scanner && b.reason === u.reason)))
     const baseIssues = active(baseAll)
 
     const { isNew, issues } = await classifyByCount(headIssues, baseIssues, () => head.added(mergeBase, file.path))
@@ -374,6 +381,7 @@ export async function runDiffScan(options: DiffScanOptions): Promise<DiffScanRes
     not_testable: notTestable,
     excluded,
     unchecked,
+    unchecked_legacy: uncheckedLegacy,
     summary: {
       files_changed: changed.length,
       files_scanned: filesScanned,

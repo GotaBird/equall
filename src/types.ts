@@ -173,11 +173,13 @@ export interface ScanContext {
                                       // returns them on ScanResult.diagnostics; scanners
                                       // never write to stderr themselves.
   unchecked?: UncheckedFile[]         // the same cases, structured (see ScanResult.unchecked)
+  analysed?: { scanner: string; file_path: string }[] // where a scanner records each file it
+                                      // analysed: only those count as evidence of a pass
 }
 
 // A file a scanner could not check. Its findings from that scanner are unknown, so a consumer
-// must not read their absence as a fix. A scanner that failed outright is not listed per
-// file: it is absent from ScanResult.scanners_used.
+// must not read their absence as a fix. A scanner that failed outright lists every file it
+// should have read, and is named in ScanResult.scanner_failures.
 export interface UncheckedFile {
   scanner: string                     // scanner name, as in EquallIssue.scanner
   file_path: string                   // as in EquallIssue.file_path
@@ -228,6 +230,10 @@ export interface ScanResult {
   // (the diagnostics above are the human-readable form). Attached by runScan ([] when none),
   // sorted by file then scanner.
   unchecked?: UncheckedFile[]
+  // Scanners that had files to read and failed on all of them, sorted by name. Whatever they
+  // would have found is missing from `issues` and from the score. Optional for older consumers;
+  // runScan always attaches it ([] when none).
+  scanner_failures?: string[]
   // File-based routes detected in the scanned tree (Next.js App/Pages Router, Astro, plain
   // HTML) — an additive inventory, never routed into the score, verdicts, or coverage.
   // UNLIKE `coverage?`, absence is meaningful here (tri-state): the field is absent when
@@ -248,6 +254,9 @@ export type ConformanceLevel = 'AAA' | 'AA' | 'A' | 'Partial A' | 'None'
 
 export interface ScanSummary {
   files_scanned: number
+  // Files at least one scanner analysed. When it is 0 nothing was checked, so `score` says
+  // nothing about the code. Optional for older consumers; runScan always sets it.
+  files_analysed?: number
   total_issues: number
   by_severity: Record<Severity, number>
   by_scanner: Record<string, number>

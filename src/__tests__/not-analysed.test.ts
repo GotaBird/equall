@@ -1,0 +1,261 @@
+import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { execFileSync, spawnSync } from 'node:child_process'
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { runDiffScan } from '../diff-scan.js'
+import { computeDiffExitCode, formatStepSummary } from '../ci/diff-gate.js'
+import { countNotFullyChecked } from '../coverage.js'
+import { computeExitCode } from '../exit-code.js'
+import { runScan } from '../scan.js'
+import type { ScanResult } from '../types.js'
+
+// What could not be analysed must never read as a clean result.
+
+const ODD = 'export const Odd = () => { return (<div role />) }\n' // a lint rule throws on it
+const BAD = 'export const Bad = () => { return (<div onClick={go}>x</div>) }\n'
+const scan = (files: Record<string, string>) =>
+  runScan({ files: Object.entries(files).map(([path, content]) => ({ path, content })) })
+const passed = (r: ScanResult) => r.criterion_conformance!.filter((c) => c.verdict === 'pass_automated').map((c) => c.criterion)
+const lint = (r: ScanResult) => r.issues.filter((i) => i.scanner === 'eslint-jsx-a11y').map((i) => i.fingerprint)
+
+describe('a file a lint rule throws on', () => {
+  let dir: string
+  beforeAll(() => {
+    dir = mkdtempSync(join(tmpdir(), 'equall-odd-'))
+    writeFileSync(join(dir, 'Bad.tsx'), BAD)
+  })
+  afterAll(() => rmSync(dir, { recursive: true, force: true }))
+
+  it('is reported, and the other files keep their findings', async () => {
+    const alone = await scan({ 'Bad.tsx': BAD })
+    const both = await scan({ 'Bad.tsx': BAD, 'Odd.tsx': ODD })
+    expect(lint(alone).length).toBeGreaterThan(0)
+    expect(lint(both)).toEqual(lint(alone))
+    expect(both.unchecked).toContainEqual({ scanner: 'eslint-jsx-a11y', file_path: 'Odd.tsx', reason: 'analysis_error' })
+    expect(both.scanner_failures).toEqual([])
+  })
+
+  it('is handled the same way on disk, without the path of the host in the message', async () => {
+    const before = lint(await runScan({ path: dir }))
+    writeFileSync(join(dir, 'Odd.tsx'), ODD)
+    const r = await runScan({ path: dir })
+    expect(before.length).toBeGreaterThan(0)
+    expect(lint(r)).toEqual(before)
+    expect(r.unchecked).toContainEqual({ scanner: 'eslint-jsx-a11y', file_path: 'Odd.tsx', reason: 'analysis_error' })
+    expect(r.diagnostics!.some((d) => d.includes('Odd.tsx') && d.includes('(rule jsx-a11y/'))).toBe(true)
+    expect(r.diagnostics!.join('\n')).not.toContain(dir)
+  })
+
+  it('names the scanner as failed when it is the only file', async () => {
+    const r = await scan({ 'Odd.tsx': ODD })
+    expect(r.scanner_failures).toEqual(['eslint-jsx-a11y'])
+    expect(r.unchecked).toContainEqual({ scanner: 'eslint-jsx-a11y', file_path: 'Odd.tsx', reason: 'analysis_error' })
+  })
+})
+
+describe('automated passes', () => {
+  it('are not given by a scanner that analysed none of its files', async () => {
+    // 2.4.3 is only checked by the lint rules.
+    expect(passed(await scan({ 'Ok.tsx': 'export const Ok = () => { return (<p>ok</p>) }' }))).toContain('2.4.3')
+    const broken = await scan({ 'Broken.tsx': 'export const Broken = () => { return (<a onClick={) }' })
+    expect(passed(broken)).not.toContain('2.4.3')
+  })
+
+  it('are kept when the scanner analysed another file', async () => {
+    const r = await scan({ 'Ok.tsx': 'export const Ok = () => { return (<p>ok</p>) }', 'Broken.tsx': 'export const Broken = () => { return (<a onClick={) }' })
+    expect(passed(r)).toContain('2.4.3')
+  })
+
+  it('are not given on a page too deep for axe-core', async () => {
+    const r = await scan({ 'deep.html': '<main><img src="a.png">' + '<div>'.repeat(3000) + '</main>' })
+    expect(passed(r)).not.toContain('1.1.1')
+    expect(r.scanner_failures).toEqual(['axe-core', 'readability'])
+    expect(r.summary.files_analysed).toBe(1) // error-identification reads it
+  }, 60_000)
+
+  it.each([
+    ['an empty file', { 'empty.html': ' \n' }],
+    ['no file', {}],
+    ['a template in another language', { 'p.vue': '<template lang="pug">\ndiv\n  img(src="a")\n</template>' }],
+  ])('are not given on %s, and nothing counts as analysed', async (_, files) => {
+    const r = await scan(files as Record<string, string>)
+    expect(passed(r)).toEqual([])
+    expect(r.summary.files_analysed).toBe(0)
+    expect(r.conformance_level).toBe('None')
+  })
+
+  it('says when a file is empty', async () => {
+    expect((await scan({ 'empty.html': '' })).diagnostics).toContain('[scan] empty.html is empty: nothing to check')
+  })
+})
+
+describe('the files counted as analysed', () => {
+  const MARKUP = '<template><main><img src="a.png"><button></button></main></template>'
+
+  it('include a Vue file read by the fallback, whose findings are reported', async () => {
+    const r = await scan({ 'A.vue': `${MARKUP}\n<script>export default { data() { return { x: } } }</script>` })
+    expect(r.issues.map((i) => i.scanner_rule_id)).toContain('image-alt')
+    expect(r.unchecked).toContainEqual({ scanner: 'axe-core', file_path: 'A.vue', reason: 'parse_error' })
+    expect(r.summary.files_analysed).toBe(1)
+    expect(r.scanner_failures).toEqual([])
+    expect(computeExitCode(r, 0)).toBe(0)
+  })
+
+  it('include a Vue file with a TSX script, read in full', async () => {
+    const r = await scan({ 'B.vue': `<script setup lang="tsx">\nconst Icon = () => <span>i</span>\n</script>\n${MARKUP}` })
+    expect(r.issues.map((i) => i.scanner_rule_id)).toContain('image-alt')
+    expect(r.unchecked).toEqual([])
+    expect(r.summary.files_analysed).toBe(1)
+  })
+
+  it('include a Vue file with a type assertion in its TypeScript', async () => {
+    const r = await scan({ 'C.vue': `<script setup lang="ts">\nconst a = <string>b\n</script>\n${MARKUP}` })
+    expect(r.unchecked).toEqual([])
+  })
+
+  it('leave out a Vue file without a template', async () => {
+    const r = await scan({ 'S.vue': '<script>export default {}</script>' })
+    expect(r.summary.files_analysed).toBe(0)
+    expect(passed(r)).toEqual([])
+    expect(r.conformance_level).toBe('None')
+    expect(r.scanner_failures).toEqual([])
+    expect(computeExitCode(r, 0)).toBe(2)
+  })
+})
+
+describe('axe-core on JSX files', () => {
+  const NO_NAME = '<main><button><svg /></button></main>'
+  const axe = (r: ScanResult) => r.issues.filter((i) => i.scanner === 'axe-core' && !i.review_only).map((i) => i.scanner_rule_id)
+
+  it('reads the markup of a file a lint rule throws on', async () => {
+    const r = await scan({ 'Odd.tsx': `export const Odd = () => <div role />\nexport const B = () => ${NO_NAME}` })
+    expect(axe(r)).toEqual(['button-name'])
+    expect(r.scanner_failures).toEqual(['eslint-jsx-a11y'])
+    expect(r.summary.files_analysed).toBe(1)
+  })
+
+  it('counts a file that cannot be parsed when the fallback read markup in it', async () => {
+    const r = await scan({ 'A.tsx': `export const A = () => { return (${NO_NAME}) }\nconst x = {` })
+    expect(axe(r)).toEqual(['button-name'])
+    expect(r.unchecked).toContainEqual({ scanner: 'axe-core', file_path: 'A.tsx', reason: 'parse_error' })
+    expect(r.scanner_failures).toEqual(['eslint-jsx-a11y'])
+    expect(r.summary.files_analysed).toBe(1)
+  })
+
+  it('is named as failed when it read nothing in the only file it should have read', async () => {
+    const r = await scan({ 'A.tsx': `export const A = () => ${NO_NAME}\nconst x = {` })
+    expect(r.scanner_failures).toEqual(['axe-core', 'eslint-jsx-a11y'])
+    expect(r.summary.files_analysed).toBe(0)
+    expect(passed(r)).toEqual([])
+  })
+
+  it('is not named for a file without markup', async () => {
+    const r = await scan({ 'hook.tsx': 'export const few = (x: Array<string>) => x.length < 3' })
+    expect(r.scanner_failures).toEqual([])
+    expect(r.unchecked).toEqual([])
+    expect(r.summary.files_analysed).toBe(1) // by the lint rules
+  })
+})
+
+describe('a scanner that could not parse any of its files', () => {
+  const broken = 'export const Broken = () => { return (<a onClick={) }'
+
+  it('is named as failed, and the score gate does not pass', async () => {
+    const r = await scan({ 'A.tsx': broken, 'B.tsx': broken, 'ok.html': '<p>ok</p>' })
+    expect(r.scanner_failures).toEqual(['eslint-jsx-a11y'])
+    expect(computeExitCode(r, 0)).toBe(2)
+  })
+
+  it('is not named when it only skipped pages in another language', async () => {
+    const r = await scan({ 'fr.html': `<html lang="fr"><body><p>${'Bonjour tout le monde. '.repeat(20)}</p></body></html>` })
+    expect(r.unchecked).toContainEqual({ scanner: 'readability', file_path: 'fr.html', reason: 'language_skipped' })
+    expect(r.scanner_failures).toEqual([])
+  })
+})
+
+describe('a Vue template in another language in a project that has other files', () => {
+  const PUG = '<template lang="pug">\ndiv\n  img(src="a")\n</template>'
+
+  it('is listed as skipped, and the score gate still works', async () => {
+    const alone = await scan({ 'Bad.tsx': BAD })
+    const r = await scan({ 'Bad.tsx': BAD, 'P.vue': PUG })
+    expect(r.score).toBe(alone.score)
+    expect(r.scanner_failures).toEqual([])
+    expect([computeExitCode(r, 0), computeExitCode(r, 100)]).toEqual([0, 1])
+    expect(r.unchecked).toEqual(['axe-core', 'error-identification', 'readability'].map((scanner) =>
+      ({ scanner, file_path: 'P.vue', reason: 'language_skipped' })))
+    expect(r.diagnostics).toContain('[vue] P.vue skipped: its template is not written in HTML')
+    expect(countNotFullyChecked(r.unchecked)).toBe(1)
+  })
+
+  it('still gives no score when it is the only file', async () => {
+    const r = await scan({ 'P.vue': PUG })
+    expect(r.summary.files_analysed).toBe(0)
+    expect(computeExitCode(r, 0)).toBe(2)
+  })
+
+  it('does not count a page whose reading level is not graded', () => {
+    expect(countNotFullyChecked([{ scanner: 'readability', file_path: 'fr.html', reason: 'language_skipped' }])).toBe(0)
+  })
+})
+
+describe('the command line', () => {
+  let dir: string
+  const cli = (...args: string[]) => spawnSync(process.execPath, ['--import', 'tsx', join(process.cwd(), 'src/cli.ts'), 'scan', dir, ...args], { encoding: 'utf-8' })
+  beforeAll(() => {
+    dir = mkdtempSync(join(tmpdir(), 'equall-odd-cli-'))
+    writeFileSync(join(dir, 'Odd1.tsx'), ODD)
+    writeFileSync(join(dir, 'Odd2.tsx'), ODD)
+  })
+  afterAll(() => rmSync(dir, { recursive: true, force: true }))
+
+  it('exits 2 with a score gate when a scanner failed, and says so next to the score', () => {
+    const r = cli('--min-score', '1')
+    expect(r.status).toBe(2)
+    expect(r.stdout).toContain('eslint-jsx-a11y failed and checked nothing')
+    expect(r.stdout).toContain('2 of 2 files could not be fully checked')
+    expect(cli().status).toBe(0)
+  }, 60_000)
+
+  it('says next to the score how many files could not be checked when the gate passes', () => {
+    writeFileSync(join(dir, 'Ok.tsx'), 'export const Ok = () => { return (<p>ok</p>) }\n')
+    const r = cli('--min-score', '1')
+    expect(r.status).toBe(0)
+    expect(r.stdout).toMatch(/score is a trend indicator.*\n.*2 of 3 files could not be fully checked/)
+  }, 60_000)
+})
+
+describe('the diff check', () => {
+  let dir: string
+  const git = (...args: string[]) => execFileSync('git', args, { cwd: dir, stdio: 'pipe' })
+  const commit = (content: string) => { writeFileSync(join(dir, 'A.tsx'), content); git('add', '-A'); git('commit', '-q', '-m', 'x') }
+  const change = async (before: string, after: string) => {
+    commit(before)
+    commit(after)
+    return runDiffScan({ base: 'HEAD~1', cwd: dir })
+  }
+  const OK = 'export const A = () => { return (<p>ok</p>) }\n'
+  beforeAll(() => {
+    dir = mkdtempSync(join(tmpdir(), 'equall-odd-diff-'))
+    git('init', '-q', '-b', 'main')
+    git('config', 'user.email', 'test@example.com'); git('config', 'user.name', 'Test'); git('config', 'commit.gpgsign', 'false')
+  })
+  afterAll(() => rmSync(dir, { recursive: true, force: true }))
+
+  it('does not pass when the change makes a scanner crash, and says findings may be missing', async () => {
+    const r = await change(OK, ODD + BAD)
+    expect(r.unchecked).toContainEqual({ scanner: 'eslint-jsx-a11y', file_path: 'A.tsx', reason: 'analysis_error' })
+    expect(r.unchecked_legacy).toEqual([])
+    expect(computeDiffExitCode(r, 'minor')).toBe(2)
+    expect(formatStepSummary(r, 'main', 'minor')).toContain('Findings in them could not be evaluated')
+  }, 60_000)
+
+  it('passes, with a warning, when the scanner already crashed on the base version', async () => {
+    const r = await change(ODD, ODD + '// edited\n')
+    expect(r.unchecked).toHaveLength(1)
+    expect(r.unchecked_legacy).toEqual(r.unchecked)
+    expect(computeDiffExitCode(r, 'minor')).toBe(0)
+    expect(formatStepSummary(r, 'main', 'minor')).toContain('1 changed file(s) could not be fully checked')
+  }, 60_000)
+})
