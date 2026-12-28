@@ -118,7 +118,7 @@ async function scan(options: RunScanOptions): Promise<ScanResult> {
   const inMemory = options.files != null
   const files = inMemory
     ? buildFileEntries(options.files!, rootPath)
-    : await discoverFiles(rootPath, scanOptions)
+    : await discoverFiles(rootPath, scanOptions, diagnostics)
 
   // 1b. File-based route detection — disk mode only (a buffer has no project tree to
   // derive routes from). Runs BEFORE the early returns: a Pages-Router project of plain

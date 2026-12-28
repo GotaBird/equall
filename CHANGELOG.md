@@ -48,6 +48,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   alike.
 - **A JSX or TSX file that cannot be parsed is listed in `unchecked`** for axe-core too, since
   only part of its markup may have been read.
+- **A scan stays inside the scanned folder.** Symbolic links are no longer followed, for files
+  and for folders, and `diagnostics` says how many were met. An include pattern that points
+  outside the folder is an error. `equall ignore` does not add a comment through a link. To
+  check a linked folder, scan it directly.
 
 **Before upgrading**, expect new findings on React projects, and a lower score on some. A consumer
 that tracks issues by fingerprint will see some findings of axe-core in JSX and TSX files, mostly
