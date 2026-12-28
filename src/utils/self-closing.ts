@@ -8,7 +8,7 @@
 const VOID = new Set(['area', 'base', 'br', 'col', 'embed', 'hr', 'img', 'input', 'link', 'meta', 'param', 'source', 'track', 'wbr'])
 // The HTML parser honours `/>` in these.
 const FOREIGN = new Set(['svg', 'math'])
-const HIDES = /\s(?:aria-hidden\s*=\s*(?:"true"|'true')|(?:hidden|inert)(?=[\s=/]))/
+const HIDES = /\s(?:aria-hidden\s*=\s*(?:"true"|'true'|true(?=[\s/]|$))|(?:hidden|inert)(?=[\s=/]))/
 
 // Index just past the tag whose name ends at `i`, or -1 when the tag is not closed. Quoted and
 // brace values are skipped whole.
@@ -52,8 +52,10 @@ export function closeHidingElements(html: string): string {
       continue
     }
     if (!closesItself || VOID.has(name)) continue
-    // The text of a brace value is not an attribute.
-    const attributes = html.slice(nameEnd, end - 1).replace(/\{[^{}]*\}/g, '{}')
+    // The text of a value is not an attribute: `class="md:block hidden"` hides nothing here.
+    const attributes = html.slice(nameEnd, end - 1)
+      .replace(/"[^"]*"|'[^']*'/g, (value) => (value.slice(1, -1) === 'true' ? value : '""'))
+      .replace(/\{[^{}]*\}/g, '{}')
     if (!HIDES.test(attributes)) continue
     const next = /\S/g
     next.lastIndex = end
