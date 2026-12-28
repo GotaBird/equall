@@ -93,6 +93,9 @@ its old fingerprint is in `merged_fingerprints`. The lint findings keep their ow
 
 - **The CLI and the library no longer resolve optional parser modules from the working directory.**
   The Astro and Vue parsers now only use the modules installed with them.
+- **File names and other text from the scanned project are printed as plain text.** Control characters
+  show as an escape in the terminal report and the CI log, and a file name stays a file name in the
+  job summary. The JSON report still carries the exact values.
 
 ## [0.5.0] - 2026-12-25
 
