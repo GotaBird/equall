@@ -11,11 +11,12 @@ import { fingerprint } from './utils/fingerprint.js'
 import { errorText } from './utils/error-text.js'
 import { trimCommentEnd } from './utils/text-trim.js'
 import { isDocumentUnit } from './utils/html-extract.js'
-import { clearVueTemplateCache, vueTemplateParseFailed, vueRawTextSwallow } from './utils/vue-template.js'
+import { clearVueTemplateCache, hasNonHtmlTemplate, vueTemplateParseFailed, vueRawTextSwallow } from './utils/vue-template.js'
+import { clearJsxMarkupCache, jsxMarkup } from './utils/jsx-markup.js'
 import { partitionPageLevelIssues, summarizeReclassified } from './rules/page-level.js'
 import { mergeCrossEngineDuplicates } from './rules/equivalence.js'
 import { detectRoutes, type RouteDetection } from './routes.js'
-import type { ConfidenceFlag, ScanOptions, ScanResult, ScannerInfo, EquallIssue, IgnoreSource, WcagLevel, WcagStandard, FileEntry, UncheckedFile } from './types.js'
+import type { ConfidenceFlag, ScanContext, ScanOptions, ScanResult, ScannerInfo, EquallIssue, IgnoreSource, WcagLevel, WcagStandard, FileEntry, UncheckedFile } from './types.js'
 
 // A single in-memory file: code provided directly instead of read from disk (T1.1).
 export interface FileInput {
@@ -80,6 +81,8 @@ function attachEmptyReport(result: ScanResult, files: FileEntry[], scanOptions: 
   result.confidence_flags = confidenceFlags(files, diagnostics)
   result.diagnostics = diagnostics
   result.unchecked = []
+  result.scanner_failures = []
+  result.summary.files_analysed = 0
   result.summary.ignored_by_source = {}
   // Tri-state (see ScanResult.routes): absent when detection was not attempted.
   if (detection) result.routes = detection.routes
@@ -87,6 +90,16 @@ function attachEmptyReport(result: ScanResult, files: FileEntry[], scanOptions: 
 }
 
 export async function runScan(options: RunScanOptions = {}): Promise<ScanResult> {
+  try {
+    return await scan(options)
+  } finally {
+    // Parsed files are only shared within one scan: a long-lived host keeps none.
+    clearVueTemplateCache()
+    clearJsxMarkupCache()
+  }
+}
+
+async function scan(options: RunScanOptions): Promise<ScanResult> {
   const rootPath = resolve(options.path ?? process.cwd())
   const startTime = Date.now()
 
@@ -136,7 +149,8 @@ export async function runScan(options: RunScanOptions = {}): Promise<ScanResult>
   // 3. Run all scanners in parallel
   // Scanners report what they could not analyse on the shared diagnostics list.
   const unchecked: UncheckedFile[] = []
-  const scanContext = { root_path: rootPath, files, options: scanOptions, in_memory: inMemory, diagnostics, unchecked }
+  const recorded: NonNullable<ScanContext['analysed']> = []
+  const scanContext: ScanContext = { root_path: rootPath, files, options: scanOptions, in_memory: inMemory, diagnostics, unchecked, analysed: recorded }
 
   const scannerResults = await Promise.allSettled(
     scanners.map(async (scanner) => {
@@ -170,19 +184,43 @@ export async function runScan(options: RunScanOptions = {}): Promise<ScanResult>
       failedScanners.add(name)
     }
   }
+  // A scanner that failed outright checked nothing: list the files it should have read.
+  for (const scanner of scanners) {
+    if (!failedScanners.has(scanner.name)) continue
+    for (const file of files) {
+      if (scanner.fileTypes.includes(file.type)) unchecked.push({ scanner: scanner.name, file_path: file.path, reason: 'analysis_error' })
+    }
+  }
+
+  // What the others say they analysed. A file read by a fallback is both analysed and `unchecked`.
+  const analysed = recorded.filter((a) => !failedScanners.has(a.scanner))
+  const analysing = new Set(analysed.map((a) => a.scanner))
 
   // 4b. Vue files the template parser could not read were extracted by the first-template
   // fallback, which can miss part of the markup: never present them as fully checked.
   const vueReaders = scannersUsed.map((s) => s.name).filter((name) => scanners.find((sc) => sc.name === name)?.fileTypes.includes('vue'))
   for (const file of files) {
     if (file.type !== 'vue' || !vueTemplateParseFailed(file.content)) continue
-    for (const scanner of vueReaders) unchecked.push({ scanner, file_path: file.path, reason: 'parse_error' })
-    diagnostics.push(`[vue] ${file.path}: the template could not be parsed; it was read with a fallback that may miss part of the markup`)
+    // A template in another language is not read at all: that is a skip, not a failure.
+    const skipped = hasNonHtmlTemplate(file.content)
+    for (const scanner of vueReaders) unchecked.push({ scanner, file_path: file.path, reason: skipped ? 'language_skipped' : 'parse_error' })
+    diagnostics.push(skipped
+      ? `[vue] ${file.path} skipped: its template is not written in HTML`
+      : `[vue] ${file.path}: the template could not be parsed; it was read with a fallback that may miss part of the markup`)
   }
   for (const file of files) {
     if (file.type === 'vue' && vueReaders.includes('axe-core') && vueRawTextSwallow(file.content)) {
       diagnostics.push(`[vue] ${file.path}: a self-closing raw-text element (e.g. <textarea />) makes the markup after it unreadable to axe-core; write its end tag to have it checked`)
     }
+  }
+
+  // Same for JSX files: the fallback only sees the first returned markup.
+  for (const file of files) {
+    if ((file.type !== 'jsx' && file.type !== 'tsx') || !file.content.includes('<') || jsxMarkup(file.content, file.type) !== null) continue
+    // axe-core is the only one that reads this markup; the lint scanner reports its own errors.
+    if (!scannersUsed.some((s) => s.name === 'axe-core')) break
+    unchecked.push({ scanner: 'axe-core', file_path: file.path, reason: 'parse_error' })
+    diagnostics.push(`[jsx] ${file.path}: the file could not be parsed; it was read with a fallback that may miss part of the markup`)
   }
 
   // 5. Merge cross-engine duplicates (rule-equivalence table, conservative 1:1 —
@@ -225,7 +263,7 @@ export async function runScan(options: RunScanOptions = {}): Promise<ScanResult>
   // Computed BEFORE scoring so the genuinely-exercised set feeds the honest
   // criteria_tested + POUR n/a gating. The reclassified summary is what honestTestedCriteria
   // subtracts (page-level rules that can't be verified on a fragment).
-  const coverage = computeCoverage(scanners, files, failedScanners)
+  const coverage = computeCoverage(scanners, files, failedScanners, analysing)
   coverage.reclassified = summarizeReclassified(reclassified)
   const exercised = honestTestedCriteria(coverage, coverage.reclassified)
 
@@ -269,6 +307,11 @@ export async function runScan(options: RunScanOptions = {}): Promise<ScanResult>
 
   const notice = parserNotice()
   if (notice) diagnostics.push(notice)
+  // An empty file holds nothing to check: no finding can be missing from it, so it is not
+  // `unchecked`, but no scanner counts it as analysed either.
+  for (const file of files) {
+    if (file.content.trim() === '') diagnostics.push(`[scan] ${file.path} is empty: nothing to check`)
+  }
 
   // 14. Non-fatal scan warnings — returned on the result, never written to the host's stderr.
   // Scanners run in parallel and push as they go: sort for a stable output.
@@ -276,14 +319,20 @@ export async function runScan(options: RunScanOptions = {}): Promise<ScanResult>
   result.unchecked = [...unchecked].sort((a, b) =>
     a.file_path.localeCompare(b.file_path) || a.scanner.localeCompare(b.scanner) || a.reason.localeCompare(b.reason))
 
+  // 14b. What was really analysed, for the gates: how many files at least one scanner read, and
+  // which scanners could read none of theirs. A file skipped for its language is not a failure.
+  result.summary.files_analysed = new Set(analysed.map((a) => a.file_path)).size
+  result.scanner_failures = scanners
+    .filter((s) => failedScanners.has(s.name)
+      || (!analysing.has(s.name) && unchecked.some((u) => u.scanner === s.name && u.reason !== 'language_skipped')))
+    .map((s) => s.name)
+    .sort()
+
   // 15. File-based routes — the additive inventory detected in step 1b. Tri-state (see
   // ScanResult.routes): absent when detection was not attempted (in-memory input), []
   // when the tree had no supported routing. Never routed into the score, verdicts, or
   // coverage.
   if (detection) result.routes = detection.routes
-
-  // Parsed Vue templates are only shared within one scan: a long-lived host keeps none.
-  clearVueTemplateCache()
 
   return result
 }

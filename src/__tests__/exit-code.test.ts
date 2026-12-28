@@ -23,6 +23,15 @@ describe('computeExitCode', () => {
     expect(computeExitCode({ score: 52 }, 50)).toBe(0)
     expect(computeExitCode({ score: 100 }, 100)).toBe(0)
   })
+
+  it('exits 2 when the score cannot be relied on, and only with --min-score', () => {
+    const nothing = { score: 100, summary: { files_analysed: 0 } }
+    const failed = { score: 100, scanner_failures: ['axe-core'], summary: { files_analysed: 3 } }
+    expect(computeExitCode(nothing, 50)).toBe(2)
+    expect(computeExitCode(failed, 50)).toBe(2)
+    expect(computeExitCode({ ...failed, score: 40 }, 50)).toBe(1)
+    expect(computeExitCode(nothing, null)).toBe(0)
+  })
 })
 
 // --- Integration: spawn the real CLI and read its exit code ($?) ---
@@ -140,5 +149,21 @@ describe('scan exit code (integration)', () => {
   it('still exits 0 on an existing path with no scannable files', () => {
     mkdirSync(join(dir, 'empty'), { recursive: true })
     expect(runCli(['scan', join(dir, 'empty')])).toBe(0)
+  }, TIMEOUT)
+
+  it('does not pass --min-score when there is nothing to scan', () => {
+    mkdirSync(join(dir, 'nothing'), { recursive: true })
+    const run = runCliFull(['scan', join(dir, 'nothing'), '--min-score', '50'])
+    expect(run.status).toBe(2)
+    expect(run.stderr).toContain('no file could be analysed')
+  }, TIMEOUT)
+
+  it('prints no score when no file could be analysed', () => {
+    mkdirSync(join(dir, 'blank'), { recursive: true })
+    writeFileSync(join(dir, 'blank', 'index.html'), '\n')
+    const run = runCliFull(['scan', join(dir, 'blank'), '--no-color'])
+    expect(run.status).toBe(0)
+    expect(run.stdout).toContain('No score — no file could be analysed.')
+    expect(run.stdout).not.toMatch(/\b100\b/)
   }, TIMEOUT)
 })

@@ -8,12 +8,12 @@ import { runScan } from './scan.js'
 import { printResult, printJson } from './output/terminal.js'
 import { BOLD, GRAY, RESET, GREEN, YELLOW, setColorEnabled, shouldUseColor } from './output/color.js'
 import { findIgnores, removeIgnore, clearAllIgnores, addIgnore, addIgnoreFile, checkLineIgnore } from './ignores.js'
-import { computeExitCode } from './exit-code.js'
+import { computeExitCode, incompleteScanReason } from './exit-code.js'
 import { runDiffScan } from './diff-scan.js'
 import { printDiffResult } from './output/diff.js'
 import { SEVERITIES, isSeverity, resolveBaseRef, computeDiffExitCode, formatAnnotations, formatStepSummary } from './ci/diff-gate.js'
 import { ENGINE_VERSION } from './engine-version.js'
-import type { Severity, WcagLevel, WcagStandard } from './types.js'
+import type { ScanResult, Severity, WcagLevel, WcagStandard } from './types.js'
 
 const program = new Command()
 
@@ -132,7 +132,7 @@ Supported files: .html .htm .jsx .tsx .vue .svelte .astro
           console.log('  Check the path or use --include to specify patterns.\n')
         }
         if (opts.jsonOut !== undefined) writeJsonOut(opts.jsonOut, result)
-        process.exit(0)
+        exitWithGate(result, minScore)
       }
 
       if (opts.json) {
@@ -145,7 +145,7 @@ Supported files: .html .htm .jsx .tsx .vue .svelte .astro
 
       // A scan that ran successfully exits 0. The score gate is opt-in (--min-score)
       // so interactive runs never look like a failure and CI can choose its threshold.
-      process.exit(computeExitCode(result, minScore))
+      exitWithGate(result, minScore)
     } catch (error) {
       spinner?.stop()
       const msg = error instanceof Error ? error.message : String(error)
@@ -277,6 +277,13 @@ function writeJsonOut(file: string, data: unknown): void {
     console.error(`\n  Error: could not write ${file}: ${msg}\n`)
     process.exit(2)
   }
+}
+
+// Apply the score gate, and say why when it could not be applied (exit 2).
+function exitWithGate(result: ScanResult, minScore: number | null): never {
+  const code = computeExitCode(result, minScore)
+  if (code === 2) console.error(`\n  Error: --min-score could not be checked: ${incompleteScanReason(result)}\n`)
+  process.exit(code)
 }
 
 // `scan --diff`: report only what a change introduced, and gate on it with --fail-on.

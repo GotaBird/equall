@@ -41,7 +41,7 @@ describe('a scanner that failed outright is not credited in coverage', () => {
     isAvailable: async () => true,
     scan: async () => [],
   })
-  const files: FileEntry[] = [{ path: 'A.tsx', absolute_path: '/x/A.tsx', content: '', type: 'tsx' }]
+  const files: FileEntry[] = [{ path: 'A.tsx', absolute_path: '/x/A.tsx', content: 'x', type: 'tsx' }]
 
   it('its criteria fall back to manual', () => {
     const cov = computeCoverage([scanner('ok', ['1.1.1']), scanner('broken', ['2.4.6'])], files, new Set(['broken']))

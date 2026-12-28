@@ -51,7 +51,9 @@ function parseTemplate(content: string): any | null {
   if (cache.has(content)) return cache.get(content)
   let root: any | null = null
   try {
-    const ast = vueParser.parse(content, { parser: tsParser, sourceType: 'module', ecmaVersion: 'latest' })
+    // Only with `lang="tsx"`: in plain TypeScript, `<T>value` is a type assertion.
+    const jsx = /<script\s[^>]*\blang\s*=\s*["']?[jt]sx\b/.test(content)
+    const ast = vueParser.parse(content, { parser: tsParser, sourceType: 'module', ecmaVersion: 'latest', ecmaFeatures: { jsx } })
     const body = ast?.templateBody
     // A root <template> without its end tag cannot be bounded: treat as unparseable.
     if (body?.startTag && body.endTag) root = body
@@ -71,6 +73,11 @@ export function clearVueTemplateCache(): void {
 // the regex extraction and must be reported as not fully checked.
 export function vueTemplateParseFailed(content: string): boolean {
   return /<template[\s>]/.test(content) && parseTemplate(content) === null
+}
+
+// Is the template written in another language than HTML (pug)? It holds no markup to read.
+export function hasNonHtmlTemplate(content: string): boolean {
+  return /<template\s[^>]*\blang\s*=\s*["']?(?!html\b)\w/.test(content)
 }
 
 const isSelfClosingHtml = (node: any): boolean =>

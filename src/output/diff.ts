@@ -1,7 +1,7 @@
 import type { EquallIssue, Severity } from '../types.js'
 import type { DiffScanResult } from '../diff-scan.js'
 import { formatDiffGuardrail } from '../diff-scan.js'
-import { gatingIssues } from '../ci/diff-gate.js'
+import { crashedFiles, crashText, gatingIssues, uncheckedText } from '../ci/diff-gate.js'
 import { BOLD, GRAY, RESET, RED, YELLOW, GREEN, setColorEnabled } from './color.js'
 import { cleanMessage, ignoredWhy } from './terminal.js'
 
@@ -83,8 +83,10 @@ export function printDiffResult(result: DiffScanResult, options: PrintDiffOption
     console.log(`  ${GRAY}Report only — add --fail-on <severity> to gate the change.${RESET}`)
   } else if (gating.size > 0) {
     console.log(`  ${RED}${BOLD}✖ Check fails${RESET} — ${gating.size} new violation(s) at ${options.failOn} or above.`)
+  } else if (crashedFiles(result).length > 0) {
+    console.log(`  ${RED}${BOLD}✖ Check could not be completed${RESET} — ${crashText(result)}`)
   } else {
-    console.log(`  ${GREEN}✓ Check passes${RESET} — no new violation at ${options.failOn} or above. ${GRAY}The rendered page still needs its own check.${RESET}`)
+    console.log(`  ${GREEN}✓ Check passes${RESET} — no new violation at ${options.failOn} or above.${uncheckedText(result)} ${GRAY}The rendered page still needs its own check.${RESET}`)
   }
   console.log()
 }
