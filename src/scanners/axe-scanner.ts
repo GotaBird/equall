@@ -12,7 +12,9 @@ import type {
 } from '../types.js'
 import { errorText } from '../utils/error-text.js'
 import { SOURCE_OFFSET_MARKER } from '../utils/vue-template.js'
-import { extractHtml, wrapFragment, DYNAMIC_MARKER_PREFIX, COMPONENT_MARKER, FRAGMENT_PREFIX } from '../utils/html-extract.js'
+import { extractHtml, wrapFragment, FRAGMENT_PREFIX } from '../utils/html-extract.js'
+import { withoutIdScopes } from '../utils/jsx-markup.js'
+import { COMPONENT_MARKER, DYNAMIC_MARKER_PREFIX } from '../utils/markers.js'
 import { ComponentSource, LineIndex, domSignatureCounts, elementSignature, locateHtmlElement, type SourceLocation } from '../utils/source-location.js'
 
 // axe-core compiled once per process, then run in each document's own VM context.
@@ -64,7 +66,7 @@ export function activeConsoleFilterUsers(): number {
 // A finding stays COUNTED on component source only when both hold:
 //   - its rule is an element-level naming rule that the static markup can decide, and
 //   - the element carries nothing the static markup cannot see (see isUnverifiableElement).
-// Plain .html is never affected: it is real markup.
+// Plain .html is real markup, so its findings are counted, except for the rules below.
 const COMPONENT_COUNTED_RULES = new Set([
   'image-alt', 'input-image-alt', 'area-alt', 'object-alt', 'svg-img-alt', 'role-img-alt',
   'button-name', 'input-button-name', 'link-name', 'label', 'select-name', 'frame-title',
@@ -72,6 +74,12 @@ const COMPONENT_COUNTED_RULES = new Set([
   'listitem',
 ])
 
+// Rules whose verdict depends on what the page's own stylesheets hide, which are not loaded.
+// Focusable content inside aria-hidden="true" is correct when a stylesheet hides it, as in a
+// closed modal or menu, so the finding is review-only on every file type.
+const STYLESHEET_DEPENDENT_RULES = new Set(['aria-hidden-focus'])
+
+const REVIEW_REASON_STYLESHEET = 'This is a failure only if the content is visible: a stylesheet may hide it, and stylesheets are not loaded. Check the rendered page.'
 const REVIEW_REASON_RULE = 'This rule needs the rendered page; on component source axe only sees a reconstruction of the markup.'
 const REVIEW_REASON_ELEMENT = 'The element depends on props, runtime expressions or a component, which static analysis cannot see.'
 
@@ -166,6 +174,9 @@ function pourFromCriterion(criterion: string): PourPrinciple | null {
   }
 }
 
+// The extraction's markers, where the parser read them as text.
+const TEXT_MARKERS = / data-eq-[\w:.-]+="\d*"/g
+
 export class AxeScanner implements ScannerAdapter {
   name = 'axe-core'
   version = ''
@@ -203,15 +214,9 @@ export class AxeScanner implements ScannerAdapter {
     // Only scan files that actually contain renderable HTML.
     const scannableFiles = htmlFiles.filter((f) => {
       if (f.type === 'html') return true
-      // Astro/Svelte are markup-first: the template lives at the top level (no
-      // `return`), so scan as soon as there's a tag. extractHtml strips their
-      // frontmatter/script/style blocks before axe sees the content.
-      if (f.type === 'astro' || f.type === 'svelte') return f.content.includes('<')
-      // JSX/TSX/Vue component files: only those that actually render HTML.
-      return f.content.includes('<') && (
-        f.content.includes('return') ||
-        f.content.includes('<template')
-      )
+      if (f.type === 'vue') return f.content.includes('<template')
+      // Other component files: as soon as there is a tag. extractHtml keeps the markup only.
+      return f.content.includes('<')
     })
 
     const allIssues: EquallIssue[] = []
@@ -282,6 +287,11 @@ export class AxeScanner implements ScannerAdapter {
               el.removeAttribute(a.name)
             } else if (a.name === COMPONENT_MARKER || a.name.startsWith(DYNAMIC_MARKER_PREFIX)) el.removeAttribute(a.name)
           }
+          // Markup inside <textarea>, <script>… is text to the parser, markers included: an
+          // offset left there would make a fingerprint depend on the position of the element.
+          for (const child of Array.from(el.childNodes)) {
+            if (child.nodeType === 3 && child.nodeValue?.includes('data-eq-')) child.nodeValue = child.nodeValue.replace(TEXT_MARKERS, '')
+          }
         }
       }
 
@@ -324,9 +334,11 @@ export class AxeScanner implements ScannerAdapter {
         const derivedPour = pour ?? (criteria[0] ? pourFromCriterion(criteria[0]) : null)
 
         for (const node of violation.nodes) {
-          const reviewReason = componentSource
-            ? componentReviewReason(violation.id, node, document, unverifiable)
-            : null
+          const reviewReason = STYLESHEET_DEPENDENT_RULES.has(violation.id)
+            ? REVIEW_REASON_STYLESHEET
+            : componentSource
+              ? componentReviewReason(violation.id, node, document, unverifiable)
+              : null
           const location = locate(node)
           issues.push({
             scanner: 'axe-core',
@@ -340,11 +352,11 @@ export class AxeScanner implements ScannerAdapter {
             // metadata only: the fingerprint and the dedup key never read it.
             line: location?.line ?? null,
             column: location?.column ?? null,
-            html_snippet: node.html?.slice(0, 200) ?? null,
+            html_snippet: node.html ? withoutIdScopes(node.html).slice(0, 200) : null,
             severity: mapSeverity(violation.impact),
             message: `${violation.help} (${violation.id})`,
             help_url: violation.helpUrl ?? null,
-            suggestion: node.failureSummary ?? null,
+            suggestion: node.failureSummary ? withoutIdScopes(node.failureSummary) : null,
             ...(reviewReason ? { review_only: true, review_reason: reviewReason } : {}),
           })
         }
@@ -373,6 +385,9 @@ export class AxeScanner implements ScannerAdapter {
 // from one script compiled once, rather than by evaluating the source string.
 export async function runAxe(dom: JSDOM, runTags: string[]) {
   freezeChildLists(dom)
+  // jsdom has no layout, so nothing is ever at a point. Without this answer, axe's own fallback
+  // throws, and every rule that asks loses its findings.
+  Object.defineProperty(dom.window.Document.prototype, 'elementsFromPoint', { configurable: true, value: () => [] })
   axeScript ??= new Script(axe.source, { filename: 'axe-core.js' })
   axeScript.runInContext(dom.getInternalVMContext())
   const windowAxe = (dom.window as unknown as { axe: typeof axe }).axe

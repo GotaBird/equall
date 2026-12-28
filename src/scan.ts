@@ -11,6 +11,7 @@ import { errorText } from './utils/error-text.js'
 import { trimCommentEnd } from './utils/text-trim.js'
 import { isDocumentUnit } from './utils/html-extract.js'
 import { clearVueTemplateCache, hasNonHtmlTemplate, vueTemplateParseFailed, vueRawTextSwallow } from './utils/vue-template.js'
+import { clearJsxMarkupCache, jsxMarkup } from './utils/jsx-markup.js'
 import { partitionPageLevelIssues, summarizeReclassified } from './rules/page-level.js'
 import { mergeCrossEngineDuplicates } from './rules/equivalence.js'
 import { detectRoutes, type RouteDetection } from './routes.js'
@@ -88,6 +89,16 @@ function attachEmptyReport(result: ScanResult, files: FileEntry[], scanOptions: 
 }
 
 export async function runScan(options: RunScanOptions = {}): Promise<ScanResult> {
+  try {
+    return await scan(options)
+  } finally {
+    // Parsed files are only shared within one scan: a long-lived host keeps none.
+    clearVueTemplateCache()
+    clearJsxMarkupCache()
+  }
+}
+
+async function scan(options: RunScanOptions): Promise<ScanResult> {
   const rootPath = resolve(options.path ?? process.cwd())
   const startTime = Date.now()
 
@@ -202,6 +213,15 @@ export async function runScan(options: RunScanOptions = {}): Promise<ScanResult>
     }
   }
 
+  // Same for JSX files: the fallback only sees the first returned markup.
+  for (const file of files) {
+    if ((file.type !== 'jsx' && file.type !== 'tsx') || !file.content.includes('<') || jsxMarkup(file.content, file.type) !== null) continue
+    // axe-core is the only one that reads this markup; the lint scanner reports its own errors.
+    if (!scannersUsed.some((s) => s.name === 'axe-core')) break
+    unchecked.push({ scanner: 'axe-core', file_path: file.path, reason: 'parse_error' })
+    diagnostics.push(`[jsx] ${file.path}: the file could not be parsed; it was read with a fallback that may miss part of the markup`)
+  }
+
   // 5. Merge cross-engine duplicates (rule-equivalence table, conservative 1:1 —
   // see rules/equivalence.ts), then deduplicate within engines (same file + same
   // rule + same line = one issue). Both run before fingerprinting, so surviving
@@ -310,9 +330,6 @@ export async function runScan(options: RunScanOptions = {}): Promise<ScanResult>
   // when the tree had no supported routing. Never routed into the score, verdicts, or
   // coverage.
   if (detection) result.routes = detection.routes
-
-  // Parsed Vue templates are only shared within one scan: a long-lived host keeps none.
-  clearVueTemplateCache()
 
   return result
 }

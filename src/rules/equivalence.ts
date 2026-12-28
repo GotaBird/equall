@@ -77,16 +77,31 @@ export const RULE_EQUIVALENCE: EquivalentRulePair[] = [
   ),
 ]
 
+function pairs(eslintSide: EquallIssue[], axeSide: EquallIssue[]): [EquallIssue, EquallIssue][] {
+  if (eslintSide.length === 1 && axeSide.length === 1) return [[eslintSide[0], axeSide[0]]]
+  const byLine = (side: EquallIssue[]) => {
+    const lines = new Map<number, EquallIssue[]>()
+    for (const issue of side) if (issue.line != null) lines.set(issue.line, [...(lines.get(issue.line) ?? []), issue])
+    for (const list of lines.values()) list.sort((a, b) => (a.column ?? 0) - (b.column ?? 0))
+    return lines
+  }
+  const axeLines = byLine(axeSide)
+  return [...byLine(eslintSide)].flatMap(([line, list]) => {
+    const twins = axeLines.get(line) ?? []
+    return twins.length === list.length ? list.map((issue, i): [EquallIssue, EquallIssue] => [issue, twins[i]]) : []
+  })
+}
+
 // Merge cross-engine duplicates: when both sides of an equivalence pair fired in the same
-// file and the match is UNAMBIGUOUS (exactly one finding on each side), keep the
-// eslint issue and credit both engines on it (`scanners`). The survivor is chosen by engine,
+// file and the match is UNAMBIGUOUS, keep the eslint issue and credit both engines on it
+// (`scanners`). Unambiguous means that both sides have the same number of findings on the same
+// line, or exactly one finding each in the file. The survivor is chosen by engine,
 // never by which side has a line: axe findings can carry a source line too (derived when it
 // is certain), and the eslint side must stay the survivor so its fields — and fingerprint —
 // are unchanged.
 //
-// Deliberately conservative: with multiple occurrences on either side there is no reliable
-// way to pair findings — axe snippets come from the extracted/neutralized HTML and cannot
-// be located back in JSX/Astro/Vue source — so ambiguous cases keep BOTH issues.
+// Deliberately conservative: an axe finding without a line, among several occurrences, cannot be
+// paired with certainty, so ambiguous cases keep BOTH issues.
 // Over-counting a duplicate is a visible, known cost; silently dropping a real finding is
 // not acceptable.
 //
@@ -114,14 +129,12 @@ export function mergeCrossEngineDuplicates(issues: EquallIssue[]): EquallIssue[]
     for (const { eslint, axe } of RULE_EQUIVALENCE) {
       const eslintSide = rules.get(eslint) ?? []
       const axeSide = axe.flatMap((id) => rules.get(id) ?? [])
-      // Only the unambiguous 1:1 case merges (see header comment).
-      if (eslintSide.length !== 1 || axeSide.length !== 1) continue
-      const survivor = eslintSide[0]
-      const twin = axeSide[0]
-      dropped.add(twin)
-      // The twin's fields are final here, so its fingerprint is the one it would carry
-      // unmerged. Recorded so a consumer can tell a twin merged back from a twin fixed.
-      credited.set(survivor, { scanners: [survivor.scanner, twin.scanner], merged: [fingerprint(twin)] })
+      for (const [survivor, twin] of pairs(eslintSide, axeSide)) {
+        dropped.add(twin)
+        // The twin's fields are final here, so its fingerprint is the one it would carry
+        // unmerged. Recorded so a consumer can tell a twin merged back from a twin fixed.
+        credited.set(survivor, { scanners: [survivor.scanner, twin.scanner], merged: [fingerprint(twin)] })
+      }
     }
   }
 

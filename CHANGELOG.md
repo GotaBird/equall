@@ -31,6 +31,29 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **A Vue file whose template is not written in HTML is listed as `language_skipped`** in
   `unchecked`, instead of `parse_error`. It is still counted among the files that could not be
   fully checked, but it is not a failure: the score and `--min-score` still apply to the others.
+- **axe-core now reads all the markup of a JSX or TSX file.** It used to read only the first
+  `return ( … )`, up to the first closing parenthesis that ends a line or a block. Arrow
+  functions without a `return`, components after a helper, and everything after a handler, a
+  condition or a list could be left out. New findings can appear, and the score can go down
+  without a change in your code. `score_model` stays 3: the formula is the same.
+- **The list of findings to review gets longer** on JSX and TSX files, for the same reason. They
+  are not counted. Findings in an element given in an attribute, as in
+  `<Route element={<main>…</main>} />`, are always to review.
+- **A label and a field with the same id in two components of one file are no longer linked.**
+  The field is reported for review, since the two components may be used together.
+- **An issue seen by both the lint rules and axe-core is counted once, also when the file has
+  several.** The two findings are matched by their line. Before, they were only matched when each
+  side had one in the file. The score can go up where an issue was counted twice.
+- **Findings of axe-core in JSX and TSX files have their line**, also when several elements are
+  alike.
+- **A JSX or TSX file that cannot be parsed is listed in `unchecked`** for axe-core too, since
+  only part of its markup may have been read.
+
+**Before upgrading**, expect new findings on React projects, and a lower score on some. A consumer
+that tracks issues by fingerprint will see some findings of axe-core in JSX and TSX files, mostly
+those to review, leave or get a new fingerprint: the ones whose markup was cut or misread
+before. The others keep theirs. When a finding of axe-core is matched with one of the lint rules,
+its old fingerprint is in `merged_fingerprints`. The lint findings keep their own.
 
 ### Fixed
 
@@ -42,13 +65,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Faster scans of some large files.** axe-core read the full list of an element's children
   again and again; each list is now read once. The searches for markup, lint comments, ignore
   comments and image alt texts, and the reading of the source text of lint findings, now take
-  time in proportion to the size of the file. Findings, confidence flags, scores and
-  fingerprints are unchanged. Some very large files, Astro ones in particular, can still be
+  time in proportion to the size of the file. This changes no finding, confidence flag, score or
+  fingerprint. Some very large files, Astro ones in particular, can still be
   slow to scan.
 - **A failure in the image alt advice no longer stops the scan.** The findings and the score are
   still reported, `confidence_flags` is empty, and `diagnostics` gives the reason.
 - **Error messages in `diagnostics` are on one line**, even when the original message has
   several.
+- **A button or a link with a hidden icon before its text is no longer reported without a name**
+  in JSX, TSX, Svelte and Astro files, as in `<button><Icon aria-hidden="true" /> Save</button>`.
+  What follows such an icon is checked again, so findings can also appear, such as an empty button
+  after it. The score can go up or down. Findings whose markup contains such an icon get a new fingerprint.
+- **Findings are no longer lost on a page with an open dialog.** In HTML, Vue and Svelte files,
+  an open `<dialog>` made most axe-core rules fail without a word, and the page could score 100.
+  JSX and Astro files lost part of their findings. A page in this case can now score lower.
+- **Focusable content inside `aria-hidden="true"` is shown for review** (`aria-hidden-focus`, WCAG
+  4.1.2). It is not counted, because a stylesheet may hide that content, and stylesheets are not
+  loaded.
+- **A missing main landmark is reported as a best practice**, and so is a missing level-one
+  heading when the page has a main landmark. axe-core could not finish these rules before.
 
 ## [0.5.0] - 2026-12-25
 
