@@ -2,6 +2,7 @@ import type { ScanResult, EquallIssue, Severity, WcagLevel, WcagStandard, Confor
 import { getCriteriaForStandardLevel, getCriterion } from '../wcag-catalog.js'
 import { countNotFullyChecked } from '../coverage.js'
 import { isBeyondTarget } from '../scoring/score.js'
+import { printable } from './printable.js'
 import { sanitizeIgnoreReason } from '../utils/ignore-reason.js'
 import { BOLD, GRAY, RESET, RED, YELLOW, GREEN, CYAN, WHITE, BG_RED, BG_YELLOW, BG_GREEN, setColorEnabled } from './color.js'
 
@@ -197,8 +198,9 @@ function partitionIssues(result: ScanResult, target: WcagLevel): ReportIssues {
   return parts
 }
 
-export function printResult(result: ScanResult, options: PrintOptions = {}): void {
+export function printResult(raw: ScanResult, options: PrintOptions = {}): void {
   setColorEnabled(options.color ?? true)
+  const result = printable(raw)
   const target = options.targetLevel ?? 'AA'
   const standard = options.standard ?? 'wcag22'
   const parts = partitionIssues(result, target)

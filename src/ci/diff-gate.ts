@@ -1,6 +1,7 @@
 import type { EquallIssue, Severity, UncheckedFile } from '../types.js'
 import { countNotFullyChecked } from '../coverage.js'
 import type { DiffScanResult } from '../diff-scan.js'
+import { printableText } from '../output/printable.js'
 import { cleanMessage } from '../output/terminal.js'
 import { formatDiffGuardrail } from '../diff-scan.js'
 
@@ -123,6 +124,12 @@ export function formatAnnotations(result: DiffScanResult, failOn: Severity | nul
   ]
 }
 
+// A file name in a code span: the fence is longer than any run of backticks in the name.
+const code = (path: string) => {
+  const text = md(printableText(path))
+  const fence = '`'.repeat(Math.max(0, ...(text.match(/`+/g) ?? []).map((run) => run.length)) + 1)
+  return fence.length === 1 ? `\`${text}\`` : `${fence} ${text} ${fence}`
+}
 const md = (s: string) => s.replace(/\|/g, '\\|').replace(/\r?\n/g, ' ')
 // Free text from the scanned code (a lint directive's reason): also neutralise the characters
 // that would let it render as HTML, a link, an image or code in the job summary.
@@ -137,10 +144,10 @@ export function formatStepSummary(result: DiffScanResult, base: string, failOn: 
     : gating.size > 0
       ? `**Check fails**: ${gating.size} new violation(s) at ${failOn} or above.`
       : crashedFiles(result).length > 0
-        ? `**Check could not be completed**: ${mdText(crashText(result))}`
+        ? `**Check could not be completed**: ${mdText(printableText(crashText(result)))}`
         : `**Check passes**: no new violation at ${failOn} or above.${uncheckedText(result)} The rendered page still needs its own check.`
   const row = (i: EquallIssue, kind: string) =>
-    `| ${kind} | ${i.severity} | \`${md(i.line != null ? `${i.file_path}:${i.line}` : i.file_path)}\` | ${md(i.scanner_rule_id)} | ${md(i.wcag_criteria.join(', '))} | ${md(cleanMessage(i.message))}${i.ignored ? ` (not counted, ${mdText(silencedBy(i))})` : ''} |`
+    `| ${kind} | ${i.severity} | ${code(i.line != null ? `${i.file_path}:${i.line}` : i.file_path)} | ${md(i.scanner_rule_id)} | ${md(i.wcag_criteria.join(', '))} | ${md(cleanMessage(i.message))}${i.ignored ? ` (not counted, ${mdText(silencedBy(i))})` : ''} |`
   const rows = [
     ...result.new_issues.map((i) => row(i, gating.has(i) ? 'blocking' : 'new')),
     ...result.new_review_only.map((i) => row(i, 'to review')),
@@ -153,7 +160,7 @@ export function formatStepSummary(result: DiffScanResult, base: string, failOn: 
   }
   if ((result.unchecked ?? []).length > 0) {
     lines.push('**Not checked** (the scanner could not analyse these files):', '')
-    for (const u of result.unchecked) lines.push(`- \`${md(u.file_path)}\`: ${u.scanner} (${u.reason})`)
+    for (const u of result.unchecked) lines.push(`- ${code(u.file_path)}: ${u.scanner} (${u.reason})`)
     lines.push('')
   }
   if (result.summary.legacy_count > 0) lines.push(`${result.summary.legacy_count} finding(s) in the changed files already existed: not blocking.`, '')

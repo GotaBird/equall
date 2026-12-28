@@ -85,6 +85,12 @@ its old fingerprint is in `merged_fingerprints`. The lint findings keep their ow
 - **A missing main landmark is reported as a best practice**, and so is a missing level-one
   heading when the page has a main landmark. axe-core could not finish these rules before.
 
+### Security
+
+- **File names and other text from the scanned project are printed as plain text.** Control characters
+  show as an escape in the terminal report and the CI log, and a file name stays a file name in the
+  job summary. The JSON report still carries the exact values.
+
 ## [0.5.0] - 2026-12-25
 
 Findings silenced by a lint comment now appear in the report as ignored, with their source and

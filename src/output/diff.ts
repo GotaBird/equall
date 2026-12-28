@@ -3,6 +3,7 @@ import type { DiffScanResult } from '../diff-scan.js'
 import { formatDiffGuardrail } from '../diff-scan.js'
 import { crashedFiles, crashText, gatingIssues, uncheckedText } from '../ci/diff-gate.js'
 import { BOLD, GRAY, RESET, RED, YELLOW, GREEN, setColorEnabled } from './color.js'
+import { printable } from './printable.js'
 import { cleanMessage, ignoredWhy } from './terminal.js'
 
 export interface PrintDiffOptions {
@@ -21,8 +22,9 @@ function printIssue(i: EquallIssue, marker: string): void {
 
 // The diff-mode report: what this change introduced, what it left untouched, and whether the
 // gate passes. It never says clean or done: legacy debt and untestable files are always named.
-export function printDiffResult(result: DiffScanResult, options: PrintDiffOptions): void {
+export function printDiffResult(raw: DiffScanResult, options: PrintDiffOptions): void {
   setColorEnabled(options.color ?? true)
+  const result = printable(raw)
   const gating = new Set(gatingIssues(result, options.failOn))
 
   console.log()
