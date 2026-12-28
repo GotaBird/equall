@@ -23,11 +23,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   empty files, no longer reads as conformant, and the terminal report shows no score for it. When
   some files could not be fully checked, their number is printed next to the score.
 - **Exit code `2` now also means that the check could not be evaluated.** It used to mean a usage or
-  tool error only. `--min-score` exits `2` when no file could be analysed or when a scanner failed,
-  and `--fail-on` when the change makes a scanner fail on a file. A failure that the base version
-  already had is a warning and does not block. In CI, a job that runs `--min-score` on a package
+  tool error only. `--min-score` exits `2` when no file could be analysed, when a scanner failed, or
+  when the only files with markup cannot be parsed. `--fail-on` exits `2` when the change makes a
+  scanner fail on a file. A failure that the base version already had is a warning and does not
+  block. In CI, a job that runs `--min-score` on a package
   without any UI file used to pass and now exits `2`: remove the option there.
-- **`unchecked` also lists every file of a scanner that failed outright.**
+- **`unchecked` also lists every file of a scanner that failed outright**, and a file that cannot be
+  read, for example without the permission. Such a file used to be left out without a word.
+- **A component file without markup does not count as analysed.** Hooks and helpers in `.tsx` files
+  give the scanners nothing to check, so a package that only has these gets no score.
 - **A Vue file whose template is not written in HTML is listed as `language_skipped`** in
   `unchecked`, instead of `parse_error`. It is still counted among the files that could not be
   fully checked, but it is not a failure: the score and `--min-score` still apply to the others.

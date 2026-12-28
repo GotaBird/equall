@@ -1,7 +1,24 @@
 import type { ScanResult } from './types.js'
 
-type GateInput = Pick<ScanResult, 'score' | 'scanner_failures'> & {
+type GateInput = Pick<ScanResult, 'score' | 'scanner_failures' | 'unchecked'> & {
   summary?: Pick<ScanResult['summary'], 'files_analysed'>
+}
+
+// What happened to the scanners in `scanner_failures`, or null when there is none. A scanner that
+// only met files it cannot parse did not crash: it says how many.
+export function failureText(result: Pick<ScanResult, 'scanner_failures' | 'unchecked'>): string | null {
+  const names = result.scanner_failures ?? []
+  const onlyUnparsed = (name: string) => {
+    const missed = (result.unchecked ?? []).filter((u) => u.scanner === name)
+    return missed.length > 0 && missed.every((u) => u.reason !== 'analysis_error')
+  }
+  const unparsed = names.filter(onlyUnparsed)
+  const files = new Set((result.unchecked ?? []).filter((u) => u.reason === 'parse_error' && unparsed.includes(u.scanner)).map((u) => u.file_path)).size
+  const failed = names.filter((name) => !unparsed.includes(name))
+  return [
+    failed.length > 0 ? `${failed.join(', ')} failed and checked nothing` : '',
+    unparsed.length > 0 ? `${unparsed.join(', ')} could not parse ${files} file${files > 1 ? 's' : ''} and read no other markup` : '',
+  ].filter(Boolean).join('; ') || null
 }
 
 /**
@@ -10,8 +27,7 @@ type GateInput = Pick<ScanResult, 'score' | 'scanner_failures'> & {
  */
 export function incompleteScanReason(result: GateInput): string | null {
   if (result.summary?.files_analysed === 0) return 'no file could be analysed'
-  const failures = result.scanner_failures ?? []
-  return failures.length > 0 ? `${failures.join(', ')} failed and checked nothing` : null
+  return failureText(result)
 }
 
 /**

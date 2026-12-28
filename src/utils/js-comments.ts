@@ -16,10 +16,15 @@ const tsParser = (tsParserModule as unknown as { default?: typeof tsParserModule
 
 // The extraction runs several times on each file of a scan (one call per scanner, the
 // document check, the source-location lookup), not always back to back: results are kept
-// per content, up to a bound on the text held, then dropped together.
+// per content, up to a bound on the text held, and dropped at the end of each scan.
 const CACHE_CHAR_LIMIT = 4_000_000
 const cache = new Map<string, string>()
 let cachedChars = 0
+
+export function clearCommentCache(): void {
+  cache.clear()
+  cachedChars = 0
+}
 
 // Can a comment of this text contain a `<`? A necessary condition, checked without parsing:
 // a `//` followed by a `<` before the end of its line, or a `/*` with a `<` before the next
@@ -103,8 +108,7 @@ export function neutralizeCommentMarkup(content: string, type: string): string {
   }
 
   if (cachedChars + content.length > CACHE_CHAR_LIMIT) {
-    cache.clear()
-    cachedChars = 0
+    clearCommentCache()
   }
   cache.set(key, output)
   cachedChars += content.length

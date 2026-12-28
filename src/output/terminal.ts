@@ -1,6 +1,7 @@
 import type { ScanResult, EquallIssue, Severity, WcagLevel, WcagStandard, ConformanceVerdict } from '../types.js'
 import { getCriteriaForStandardLevel, getCriterion } from '../wcag-catalog.js'
 import { countNotFullyChecked } from '../coverage.js'
+import { failureText } from '../exit-code.js'
 import { isBeyondTarget } from '../scoring/score.js'
 import { sanitizeIgnoreReason } from '../utils/ignore-reason.js'
 import { BOLD, GRAY, RESET, RED, YELLOW, GREEN, CYAN, WHITE, BG_RED, BG_YELLOW, BG_GREEN, setColorEnabled } from './color.js'
@@ -232,8 +233,9 @@ export function printResult(result: ScanResult, options: PrintOptions = {}): voi
   } else {
     console.log(`  ${scoreBg(result.score)}${BOLD}${WHITE}  ${result.score}  ${RESET}  ${GRAY}${standardLabel(standard)} · score is a trend indicator${RESET}`)
   }
-  if (result.scanner_failures?.length) {
-    console.log(`  ${YELLOW}${result.scanner_failures.join(', ')} failed and checked nothing: what they would have found is missing.${RESET}`)
+  const failures = failureText(result)
+  if (failures) {
+    console.log(`  ${YELLOW}${failures}: what they would have found is missing.${RESET}`)
   }
   // Next to the score: what it does not cover.
   const partial = countNotFullyChecked(result.unchecked)

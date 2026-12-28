@@ -6,7 +6,7 @@ import { join } from 'node:path'
 import { runDiffScan } from '../diff-scan.js'
 import { computeDiffExitCode, formatStepSummary } from '../ci/diff-gate.js'
 import { countNotFullyChecked } from '../coverage.js'
-import { computeExitCode } from '../exit-code.js'
+import { computeExitCode, failureText } from '../exit-code.js'
 import { runScan } from '../scan.js'
 import type { ScanResult } from '../types.js'
 
@@ -154,7 +154,77 @@ describe('axe-core on JSX files', () => {
     const r = await scan({ 'hook.tsx': 'export const few = (x: Array<string>) => x.length < 3' })
     expect(r.scanner_failures).toEqual([])
     expect(r.unchecked).toEqual([])
-    expect(r.summary.files_analysed).toBe(1) // by the lint rules
+    expect(r.summary.files_analysed).toBe(0)
+  })
+})
+
+describe('a component file without markup', () => {
+  const HOOK = 'export const useFew = (x: Array<string>) => x.length < 3'
+
+  it.each([
+    ['hooks only', { 'a.tsx': HOOK, 'b.jsx': 'export const b = 1' }],
+    ['markup only in a comment', { 'a.tsx': `// <img>\n${HOOK}` }],
+    ['an Astro endpoint', { 'a.astro': '---\nconst a = 1\n---\n' }],
+  ])('does not count as analysed, and gives no pass: %s', async (_, files) => {
+    const r = await scan(files as Record<string, string>)
+    expect(r.summary.files_analysed).toBe(0)
+    expect(passed(r)).toEqual([])
+    expect(r.scanner_failures).toEqual([])
+    expect(computeExitCode(r, 0)).toBe(2)
+  })
+
+  it.each(['<p>ok</p>', '<>ok</>', '<Card />'])('counts with an element: %s', async (element) => {
+    const r = await scan({ 'a.tsx': `export const A = () => ${element}`, 'hook.tsx': HOOK })
+    expect(r.summary.files_analysed).toBe(1)
+    expect(computeExitCode(r, 0)).toBe(0)
+  })
+
+  it('does not make the lint rules fail when it cannot be parsed', async () => {
+    const r = await scan({ 'hook.tsx': 'export const a = {', 'ok.html': '<p>ok</p>' })
+    expect(r.unchecked).toEqual([{ scanner: 'eslint-jsx-a11y', file_path: 'hook.tsx', reason: 'parse_error' }])
+    expect(r.scanner_failures).toEqual([])
+    expect(computeExitCode(r, 0)).toBe(0)
+  })
+
+  it('leaves the only file with markup, when it cannot be parsed, to stop the gate', async () => {
+    const r = await scan({ 'hook.tsx': HOOK, 'A.tsx': 'export const A = () => <main />\nconst x = {' })
+    expect(computeExitCode(r, 0)).toBe(2)
+    expect(failureText(r)).toBe('axe-core, eslint-jsx-a11y could not parse 1 file and read no other markup')
+  })
+
+  it('names a crash and a parse error for what they are', () => {
+    const missed = (scanner: string, reason: 'parse_error' | 'analysis_error') => ({ scanner, file_path: 'a', reason })
+    expect(failureText({ scanner_failures: ['a', 'b'], unchecked: [missed('a', 'analysis_error'), missed('b', 'parse_error')] }))
+      .toBe('a failed and checked nothing; b could not parse 1 file and read no other markup')
+    expect(failureText({ scanner_failures: [], unchecked: [missed('a', 'parse_error')] })).toBeNull()
+  })
+})
+
+// Permissions do not apply to root, nor in the same way on Windows.
+describe.skipIf(process.platform === 'win32' || process.getuid?.() === 0)('a file that cannot be read', () => {
+  let dir: string
+  beforeAll(() => {
+    dir = mkdtempSync(join(tmpdir(), 'equall-unread-'))
+    writeFileSync(join(dir, 'locked.html'), '<img src="a.png">', { mode: 0 })
+  })
+  afterAll(() => rmSync(dir, { recursive: true, force: true }))
+
+  it('is listed, and nothing passes when it is the only one', async () => {
+    const r = await runScan({ path: dir })
+    expect(r.unchecked).toContainEqual({ scanner: 'axe-core', file_path: 'locked.html', reason: 'analysis_error' })
+    expect(r.diagnostics).toContain('[discovery] locked.html could not be read and was not checked (EACCES)')
+    expect(r.summary).toMatchObject({ files_scanned: 1, files_analysed: 0 })
+    expect(passed(r)).toEqual([])
+    expect(computeExitCode(r, 0)).toBe(2)
+  })
+
+  it('leaves the others their findings, and is not lost from the count', async () => {
+    writeFileSync(join(dir, 'ok.html'), '<main><img src="a.png"></main>')
+    const r = await runScan({ path: dir })
+    expect(r.issues.map((i) => i.scanner_rule_id)).toContain('image-alt')
+    expect(countNotFullyChecked(r.unchecked)).toBe(1)
+    expect(r.summary).toMatchObject({ files_scanned: 2, files_analysed: 1 })
+    expect(r.scanner_failures).toEqual([])
   })
 })
 
