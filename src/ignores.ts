@@ -1,7 +1,7 @@
 import { readFile, writeFile } from 'node:fs/promises'
 import { resolve } from 'node:path'
-import { globby } from 'globby'
 import { scanBuffer } from './scan.js'
+import { listTreeFiles, pathInTree } from './utils/tree-files.js'
 import type { EquallIssue } from './types.js'
 
 export interface IgnoreEntry {
@@ -16,14 +16,10 @@ const IGNORE_PATTERN = /equall-ignore-(next-line|file)(?:\s+(\S+))?/
 
 // Scan all project files for equall-ignore comments
 export async function findIgnores(rootPath: string): Promise<IgnoreEntry[]> {
-  const paths = await globby(
+  const paths = await listTreeFiles(
+    rootPath,
     ['**/*.{html,htm,jsx,tsx,vue,svelte,astro}'],
-    {
-      cwd: rootPath,
-      ignore: ['**/node_modules/**', '**/dist/**', '**/build/**', '**/.next/**'],
-      absolute: false,
-      gitignore: true,
-    }
+    ['**/node_modules/**', '**/dist/**', '**/build/**', '**/.next/**'],
   )
 
   const entries: IgnoreEntry[] = []
@@ -61,6 +57,7 @@ export async function findIgnores(rootPath: string): Promise<IgnoreEntry[]> {
 
 // Add equall-ignore-file at the top of a file
 export async function addIgnoreFile(rootPath: string, filePath: string): Promise<{ file: string; comment: string } | null> {
+  if ((await pathInTree(rootPath, filePath)) === null) return null
   const absolutePath = resolve(rootPath, filePath)
   let content: string
   try {
@@ -156,6 +153,7 @@ export async function addIgnore(
   const targetLine = parseInt(target.slice(colonIdx + 1), 10)
   if (isNaN(targetLine) || targetLine < 1) return null
 
+  if ((await pathInTree(rootPath, targetFile)) === null) return null
   const absolutePath = resolve(rootPath, targetFile)
   let content: string
   try {
@@ -243,6 +241,7 @@ export async function checkLineIgnore(rootPath: string, target: string, ruleId?:
   const targetFile = target.slice(0, colonIdx)
   const targetLine = parseInt(target.slice(colonIdx + 1), 10)
   if (isNaN(targetLine) || targetLine < 1) return null
+  if ((await pathInTree(rootPath, targetFile)) === null) return null
   let content: string
   try {
     content = await readFile(resolve(rootPath, targetFile), 'utf-8')

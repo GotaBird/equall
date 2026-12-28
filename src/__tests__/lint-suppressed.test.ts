@@ -59,9 +59,9 @@ describe('eslint-disable directives', () => {
   }, 60_000)
 
   it('one directive naming two rules on different criteria ignores both with the same reason', async () => {
-    const r = await scanBuffer(component(`      {/* eslint-disable-next-line jsx-a11y/alt-text, jsx-a11y/no-autofocus -- splash screen */}\n      <input type="image" src="go.png" autoFocus />`), 'Splash.tsx')
+    const r = await scanBuffer(component(`      {/* eslint-disable-next-line jsx-a11y/alt-text, jsx-a11y/tabindex-no-positive -- splash screen */}\n      <input type="image" src="go.png" tabIndex={1} />`), 'Splash.tsx')
     const ignored = ignoredOf(r).filter((i) => i.scanner === 'eslint-jsx-a11y')
-    expect(ignored.map((i) => i.scanner_rule_id).sort()).toEqual(['jsx-a11y/alt-text', 'jsx-a11y/no-autofocus'])
+    expect(ignored.map((i) => i.scanner_rule_id).sort()).toEqual(['jsx-a11y/alt-text', 'jsx-a11y/tabindex-no-positive'])
     expect(new Set(ignored.map((i) => i.wcag_criteria.join()))).toEqual(new Set(['1.1.1', '2.4.3']))
     expect(ignored.every((i) => i.ignore_reason === 'splash screen')).toBe(true)
   }, 60_000)
@@ -171,8 +171,8 @@ describe('score and counts', () => {
 
   it('ignored_by_source and ignored_count count both sources', async () => {
     const r = await scanBuffer(component([
-      `      {/* eslint-disable-next-line jsx-a11y/no-autofocus -- lint */}`,
-      `      <input aria-label="a" autoFocus />`,
+      `      {/* eslint-disable-next-line jsx-a11y/tabindex-no-positive -- lint */}`,
+      `      <input aria-label="a" tabIndex={1} />`,
       `      {/* equall-ignore-next-line jsx-a11y/no-noninteractive-tabindex */}`,
       `      <section tabIndex={0}>s</section>`,
     ].join('\n')), 'Sources.tsx')

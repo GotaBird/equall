@@ -16,11 +16,11 @@
 // custom Astro `srcDir` are not parsed; detection is anchored to the scanned root only
 // (monorepo sub-apps: scan the package directory).
 
-import { readFile, stat } from 'node:fs/promises'
+import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
-import { globby } from 'globby'
 import type { RouteFramework, RouteInfo } from './types.js'
 import { DEFAULT_EXCLUDE } from './discover.js'
+import { isInTree, listTreeFiles } from './utils/tree-files.js'
 
 export interface RouteDetection {
   routes: RouteInfo[]
@@ -39,12 +39,7 @@ const PAGE_EXTENSIONS = 'js,jsx,ts,tsx'
 
 async function pathExists(rootPath: string, ...names: string[]): Promise<boolean> {
   for (const name of names) {
-    try {
-      await stat(join(rootPath, name))
-      return true
-    } catch {
-      // keep looking
-    }
+    if (await isInTree(rootPath, name)) return true
   }
   return false
 }
@@ -52,6 +47,7 @@ async function pathExists(rootPath: string, ...names: string[]): Promise<boolean
 async function detectMarkers(rootPath: string): Promise<FrameworkMarkers> {
   let deps: Record<string, unknown> = {}
   try {
+    if (!(await isInTree(rootPath, 'package.json'))) throw new Error('not in the scanned tree')
     const pkg = JSON.parse(await readFile(join(rootPath, 'package.json'), 'utf-8'))
     deps = { ...pkg.dependencies, ...pkg.devDependencies }
   } catch {
@@ -70,12 +66,7 @@ async function detectMarkers(rootPath: string): Promise<FrameworkMarkers> {
 // All route globs share the scan's hygiene: .gitignore honored, built/vendored trees
 // excluded — a gitignored or built page never becomes a route.
 async function globRoutes(rootPath: string, patterns: string[]): Promise<string[]> {
-  return globby(patterns, {
-    cwd: rootPath,
-    ignore: DEFAULT_EXCLUDE,
-    absolute: false,
-    gitignore: true,
-  })
+  return listTreeFiles(rootPath, patterns, DEFAULT_EXCLUDE)
 }
 
 function makeRoute(segments: string[], file: string, framework: RouteFramework): RouteInfo {

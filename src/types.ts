@@ -183,7 +183,7 @@ export interface ScanContext {
 export interface UncheckedFile {
   scanner: string                     // scanner name, as in EquallIssue.scanner
   file_path: string                   // as in EquallIssue.file_path
-  reason: 'parse_error' | 'analysis_error' | 'language_skipped'
+  reason: 'parse_error' | 'analysis_error' | 'language_skipped' | 'read_error'
 }
 
 export interface FileEntry {

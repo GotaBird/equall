@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import { execFileSync, spawnSync } from 'node:child_process'
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -6,8 +6,11 @@ import { join } from 'node:path'
 import { runDiffScan } from '../diff-scan.js'
 import { computeDiffExitCode, formatStepSummary } from '../ci/diff-gate.js'
 import { countNotFullyChecked } from '../coverage.js'
-import { computeExitCode } from '../exit-code.js'
+import { computeExitCode, failureText, incompleteScanReason } from '../exit-code.js'
+import { printDiffResult } from '../output/diff.js'
+import { printResult } from '../output/terminal.js'
 import { runScan } from '../scan.js'
+import { commentCacheSize, neutralizeCommentMarkup } from '../utils/js-comments.js'
 import type { ScanResult } from '../types.js'
 
 // What could not be analysed must never read as a clean result.
@@ -16,6 +19,15 @@ const ODD = 'export const Odd = () => { return (<div role />) }\n' // a lint rul
 const BAD = 'export const Bad = () => { return (<div onClick={go}>x</div>) }\n'
 const scan = (files: Record<string, string>) =>
   runScan({ files: Object.entries(files).map(([path, content]) => ({ path, content })) })
+const printed = (print: () => void): string => {
+  const log = vi.spyOn(console, 'log').mockImplementation(() => {})
+  try {
+    print()
+    return log.mock.calls.map((c) => c.join(' ')).join('\n')
+  } finally {
+    log.mockRestore()
+  }
+}
 const passed = (r: ScanResult) => r.criterion_conformance!.filter((c) => c.verdict === 'pass_automated').map((c) => c.criterion)
 const lint = (r: ScanResult) => r.issues.filter((i) => i.scanner === 'eslint-jsx-a11y').map((i) => i.fingerprint)
 
@@ -62,9 +74,39 @@ describe('automated passes', () => {
     expect(passed(broken)).not.toContain('2.4.3')
   })
 
-  it('are kept when the scanner analysed another file', async () => {
-    const r = await scan({ 'Ok.tsx': 'export const Ok = () => { return (<p>ok</p>) }', 'Broken.tsx': 'export const Broken = () => { return (<a onClick={) }' })
-    expect(passed(r)).toContain('2.4.3')
+  it('are given on a component with type arguments, whose tag name is not a valid selector', async () => {
+    const r = await scan({ 'Filter.tsx': 'export const Filter = () => { return (<Select<Extract<Kind, "one">> column={c}><img src="a.png" /></Select>) }' })
+    expect(r.unchecked).toEqual([])
+    expect(r.issues[0].scanners).toEqual(['eslint-jsx-a11y', 'axe-core'])
+    expect(passed(r)).toContain('2.2.2')
+  })
+
+  it('are not given when the scanner left one file unchecked, and the reason says so', async () => {
+    const r = await scan({ 'Ok.tsx': 'export const Ok = () => { return (<p>ok</p>) }', 'Odd.tsx': ODD })
+    const verdict = (id: string) => r.criterion_conformance!.find((c) => c.criterion === id)!
+    expect(new Set(r.unchecked!.map((u) => u.scanner))).toEqual(new Set(['eslint-jsx-a11y']))
+    expect(verdict('2.4.3')).toMatchObject({ verdict: 'not_tested_assisted', reason: expect.stringContaining('`unchecked`') })
+    expect(r.summary.criteria_tested).not.toContain('2.4.3')
+    // axe-core, the only one to check 2.2.2, read every file.
+    expect(verdict('2.2.2').verdict).toBe('pass_automated')
+    // Both scanners cover 4.1.2: one of them left a file, that is enough.
+    expect(verdict('4.1.2').verdict).toBe('not_tested_assisted')
+    expect(r.coverage!.criteria.find((c) => c.criterion === '4.1.2')).toEqual({ criterion: '4.1.2', status: 'partial', scanners: ['axe-core', 'eslint-jsx-a11y'] })
+    expect(Object.values(r.coverage!.counts).reduce((a, b) => a + b)).toBe(r.coverage!.criteria.length)
+    expect(r.conformance_level).toBe('AA')
+
+    // The terminal gives the cause, not an assisted check to run.
+    const report = printed(() => printResult(r, { color: false, verbose: true, showManual: true }))
+    expect(report).toMatch(/2\.4\.3 .*Not evaluated — files not checked\n/)
+    expect(report).toMatch(/1\.4\.3 .*Not evaluated — assisted\n/)
+    expect(report).toContain('`unchecked` lists the files and why')
+    const [manual, files] = report.slice(report.indexOf('Needs manual review')).split('Files not checked —')
+    expect(manual).toContain('1.4.3')
+    expect(manual).not.toContain('2.4.3')
+    expect(files.split('\n\n')[0]).toContain('2.4.3')
+
+    // Partly tested in any case: the reason stays the one of the criterion.
+    expect(verdict('1.4.3').reason).not.toContain('`unchecked`')
   })
 
   it('are not given on a page too deep for axe-core', async () => {
@@ -154,7 +196,136 @@ describe('axe-core on JSX files', () => {
     const r = await scan({ 'hook.tsx': 'export const few = (x: Array<string>) => x.length < 3' })
     expect(r.scanner_failures).toEqual([])
     expect(r.unchecked).toEqual([])
-    expect(r.summary.files_analysed).toBe(1) // by the lint rules
+    expect(r.summary.files_analysed).toBe(0)
+  })
+})
+
+describe('a component file without markup', () => {
+  const HOOK = 'export const useFew = (x: Array<string>) => x.length < 3'
+
+  it.each([
+    ['hooks only', { 'a.tsx': HOOK, 'b.jsx': 'export const b = 1' }],
+    ['markup only in a comment', { 'a.tsx': `// <img>\n${HOOK}` }],
+    ['an Astro endpoint', { 'a.astro': '---\nconst a = 1\n---\n' }],
+  ])('does not count as analysed, and gives no pass: %s', async (_, files) => {
+    const r = await scan(files as Record<string, string>)
+    expect(r.summary.files_analysed).toBe(0)
+    expect(passed(r)).toEqual([])
+    expect(r.scanner_failures).toEqual([])
+    expect(computeExitCode(r, 0)).toBe(2)
+    expect(incompleteScanReason(r)).toBe(Object.keys(files).length === 1 ? 'the scanned file holds no markup' : 'none of the 2 scanned files holds markup')
+  })
+
+  it('does not say so when the scanners that would read the markup are off', async () => {
+    const r = await runScan({ files: [{ path: 'A.tsx', content: 'export const A = () => <p>x</p>' }], disableScanners: ['axe-core', 'eslint-jsx-a11y'] })
+    expect(incompleteScanReason(r)).toBe('no file could be analysed')
+  })
+
+  it.each(['<p>ok</p>', '<>ok</>', '<Card />'])('counts with an element: %s', async (element) => {
+    const r = await scan({ 'a.tsx': `export const A = () => ${element}`, 'hook.tsx': HOOK })
+    expect(r.summary.files_analysed).toBe(1)
+    expect(computeExitCode(r, 0)).toBe(0)
+  })
+
+  it('does not make the lint rules fail when it cannot be parsed', async () => {
+    const r = await scan({ 'hook.tsx': 'export const a = {', 'ok.html': '<p>ok</p>' })
+    expect(r.unchecked).toEqual([{ scanner: 'eslint-jsx-a11y', file_path: 'hook.tsx', reason: 'parse_error' }])
+    expect(r.scanner_failures).toEqual([])
+    expect(computeExitCode(r, 0)).toBe(0)
+  })
+
+  it('leaves the only file with markup, when it cannot be parsed, to stop the gate', async () => {
+    const r = await scan({ 'hook.tsx': HOOK, 'A.tsx': 'export const A = () => <main />\nconst x = {' })
+    expect(computeExitCode(r, 0)).toBe(2)
+    expect(failureText(r)).toBe('axe-core, eslint-jsx-a11y could not parse 1 file and read no other markup')
+  })
+
+  it('names a crash and a parse error for what they are', () => {
+    const missed = (scanner: string, reason: 'parse_error' | 'analysis_error') => ({ scanner, file_path: 'a', reason })
+    expect(failureText({ scanner_failures: ['a', 'b'], unchecked: [missed('a', 'analysis_error'), missed('b', 'parse_error')] }))
+      .toBe('a failed and checked nothing; b could not parse 1 file and read no other markup')
+    expect(failureText({ scanner_failures: [], unchecked: [missed('a', 'parse_error')] })).toBeNull()
+  })
+})
+
+// Permissions do not apply to root, nor in the same way on Windows.
+describe.skipIf(process.platform === 'win32' || process.getuid?.() === 0)('a file that cannot be read', () => {
+  let dir: string
+  beforeAll(() => {
+    dir = mkdtempSync(join(tmpdir(), 'equall-unread-'))
+    writeFileSync(join(dir, 'locked.html'), '<img src="a.png">', { mode: 0 })
+  })
+  afterAll(() => rmSync(dir, { recursive: true, force: true }))
+
+  it('is listed, and nothing passes when it is the only one', async () => {
+    const r = await runScan({ path: dir })
+    expect(r.unchecked).toContainEqual({ scanner: 'axe-core', file_path: 'locked.html', reason: 'read_error' })
+    expect(r.diagnostics).toContain('[discovery] locked.html could not be read and was not checked (EACCES)')
+    expect(r.summary).toMatchObject({ files_scanned: 1, files_analysed: 0 })
+    expect(passed(r)).toEqual([])
+    expect(computeExitCode(r, 0)).toBe(2)
+  })
+
+  it('leaves the others their findings, and is not lost from the count', async () => {
+    writeFileSync(join(dir, 'ok.html'), '<main><img src="a.png"></main>')
+    const r = await runScan({ path: dir })
+    expect(r.issues.map((i) => i.scanner_rule_id)).toContain('image-alt')
+    expect(countNotFullyChecked(r.unchecked)).toBe(1)
+    expect(r.summary).toMatchObject({ files_scanned: 2, files_analysed: 1 })
+    expect(r.scanner_failures).toEqual([])
+    // Every scanner left a file: nothing is supported any more.
+    expect(passed(r)).toEqual([])
+    expect(printed(() => printResult(r, { color: false }))).toContain('1 of 2 files could not be fully checked (1 could not be read)')
+  })
+
+  it('is not a crash of the scanner that also met a file it cannot parse', () => {
+    expect(failureText({ scanner_failures: ['a'], unchecked: [{ scanner: 'a', file_path: 'x', reason: 'parse_error' }, { scanner: 'a', file_path: 'y', reason: 'read_error' }] }))
+      .toBe('a could not parse 1 file and read no other markup')
+  })
+
+  it('is listed as not checked when it is part of a change, and does not block', async () => {
+    const repo = mkdtempSync(join(tmpdir(), 'equall-unread-'))
+    const git = (...args: string[]) => execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', '-c', 'commit.gpgsign=false', ...args], { cwd: repo })
+    try {
+      git('init', '-q')
+      git('commit', '-q', '--allow-empty', '-m', 'start')
+      writeFileSync(join(repo, 'locked.html'), '<img src="a.png">', { mode: 0 })
+      const r = await runDiffScan({ base: 'HEAD', cwd: repo, workingTree: true })
+      expect(r.unchecked).toContainEqual({ scanner: 'axe-core', file_path: 'locked.html', reason: 'read_error' })
+      expect(r.not_testable).toEqual([])
+      expect(computeDiffExitCode(r, 'minor')).toBe(0)
+      expect(formatStepSummary(r, 'main', 'minor')).toContain('1 changed file(s) could not be fully checked')
+      // One file, whatever the number of scanners that should have read it.
+      expect(r.unchecked.length).toBeGreaterThan(1)
+      const report = printed(() => printDiffResult(r, { base: 'main', failOn: null, color: false }))
+      expect(report).toContain('1 changed file(s) not checked')
+      expect(report).toContain('· 1 not checked ·')
+      // A disabled scanner is not said to have missed the file.
+      const names = (d: typeof r) => d.unchecked.map((u) => u.scanner)
+      expect(names(r)).toContain('readability')
+      expect(names(await runDiffScan({ base: 'HEAD', cwd: repo, workingTree: true, disableScanners: ['readability'] }))).not.toContain('readability')
+    } finally {
+      rmSync(repo, { recursive: true, force: true })
+    }
+  })
+
+  // The gate does not depend on which other files there are, as long as one was analysed.
+  it.each([
+    ['another type', 'A.tsx', 'export const A = () => <main>ok</main>'],
+    ['the same type', 'ok.html', '<main>ok</main>'],
+  ])('does not make a scanner fail, nor block the gate, beside a file of %s', async (_, name, content) => {
+    const other = mkdtempSync(join(tmpdir(), 'equall-unread-'))
+    try {
+      writeFileSync(join(other, 'locked.html'), '<p>x</p>', { mode: 0 })
+      writeFileSync(join(other, 'Locked.jsx'), 'export const L = () => <p>x</p>', { mode: 0 })
+      writeFileSync(join(other, name), content)
+      const r = await runScan({ path: other })
+      expect(r.scanner_failures).toEqual([])
+      expect(new Set(r.unchecked!.map((u) => u.file_path))).toEqual(new Set(['locked.html', 'Locked.jsx']))
+      expect(computeExitCode(r, 0)).toBe(0)
+    } finally {
+      rmSync(other, { recursive: true, force: true })
+    }
   })
 })
 
@@ -189,14 +360,30 @@ describe('a Vue template in another language in a project that has other files',
     expect(countNotFullyChecked(r.unchecked)).toBe(1)
   })
 
+  it('takes the support away from every criterion that needed it, down to no level at all', async () => {
+    const OK = '<template><main><p>ok</p></main></template>'
+    expect((await scan({ 'Ok.vue': OK })).conformance_level).toBe('AA')
+    const r = await scan({ 'Ok.vue': OK, 'P.vue': PUG })
+    expect(passed(r)).toEqual([])
+    expect(r.summary.criteria_tested).toEqual([])
+    expect(r).toMatchObject({ conformance_level: 'None', score: 100 })
+    expect(computeExitCode(r, 90)).toBe(0)
+  })
+
   it('still gives no score when it is the only file', async () => {
     const r = await scan({ 'P.vue': PUG })
     expect(r.summary.files_analysed).toBe(0)
     expect(computeExitCode(r, 0)).toBe(2)
   })
 
-  it('does not count a page whose reading level is not graded', () => {
-    expect(countNotFullyChecked([{ scanner: 'readability', file_path: 'fr.html', reason: 'language_skipped' }])).toBe(0)
+  it.each([['AA', false], ['AAA', true]] as const)('counts a page whose reading level is not graded only when the target has 3.1.5 (%s)', async (level, counts) => {
+    const doc = (lang: string) => `<!DOCTYPE html><html lang="${lang}"><head><title>T</title></head><body><main><h1>T</h1><p>Text</p></main></body></html>`
+    const files = [{ path: 'en.html', content: doc('en') }, { path: 'fr.html', content: doc('fr') }]
+    const r = await runScan({ files, level })
+    expect(r.unchecked).toEqual([{ scanner: 'readability', file_path: 'fr.html', reason: 'language_skipped' }])
+    expect(r.criterion_conformance!.find((c) => c.criterion === '3.1.5')?.verdict).toBe(counts ? 'not_tested_assisted' : undefined)
+    const report = printed(() => printResult(r, { color: false, targetLevel: level }))
+    expect(report.includes('1 of 2 files could not be fully checked')).toBe(counts)
   })
 })
 
@@ -259,3 +446,33 @@ describe('the diff check', () => {
     expect(formatStepSummary(r, 'main', 'minor')).toContain('1 changed file(s) could not be fully checked')
   }, 60_000)
 })
+
+describe('the cache of comment positions', () => {
+  it('is empty after a scan, and after one that throws', async () => {
+    const content = 'export const A = () => <p>{/* <b> */}x</p>'
+    await scan({ 'A.tsx': content })
+    expect(commentCacheSize()).toBe(0)
+    neutralizeCommentMarkup(content, 'tsx')
+    expect(commentCacheSize()).toBe(1)
+    await expect(runScan({ files: [{ path: '../out.tsx', content }] })).rejects.toThrow()
+    expect(commentCacheSize()).toBe(0)
+  })
+})
+
+it('--no-readability also applies to --diff', () => {
+  const repo = mkdtempSync(join(tmpdir(), 'equall-no-readability-'))
+  const git = (...args: string[]) => execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', '-c', 'commit.gpgsign=false', ...args], { cwd: repo })
+  try {
+    git('init', '-q')
+    git('commit', '-q', '--allow-empty', '-m', 'start')
+    const text = 'The institutional implementation of extraordinarily complicated organizational methodologies necessitates considerable administrative coordination. '
+    writeFileSync(join(repo, 'a.html'), `<main><p>${text.repeat(12)}</p></main>`)
+    const run = (...args: string[]) =>
+      spawnSync(process.execPath, ['--import', 'tsx', join(process.cwd(), 'src/cli.ts'), 'scan', repo, '--diff', 'HEAD', '--working-tree', '--json', ...args], { encoding: 'utf8' })
+    const scanners = (out: string) => JSON.stringify(JSON.parse(out)).includes('"scanner":"readability"')
+    expect(scanners(run().stdout)).toBe(true)
+    expect(scanners(run('--no-readability').stdout)).toBe(false)
+  } finally {
+    rmSync(repo, { recursive: true, force: true })
+  }
+}, 60_000)

@@ -1,8 +1,9 @@
 import type { EquallIssue, Severity } from '../types.js'
 import type { DiffScanResult } from '../diff-scan.js'
-import { formatDiffGuardrail } from '../diff-scan.js'
+import { countUncheckedFiles, formatDiffGuardrail } from '../diff-scan.js'
 import { crashedFiles, crashText, gatingIssues, uncheckedText } from '../ci/diff-gate.js'
 import { BOLD, GRAY, RESET, RED, YELLOW, GREEN, setColorEnabled } from './color.js'
+import { printable, printableText } from './printable.js'
 import { cleanMessage, ignoredWhy } from './terminal.js'
 
 export interface PrintDiffOptions {
@@ -21,8 +22,10 @@ function printIssue(i: EquallIssue, marker: string): void {
 
 // The diff-mode report: what this change introduced, what it left untouched, and whether the
 // gate passes. It never says clean or done: legacy debt and untestable files are always named.
-export function printDiffResult(result: DiffScanResult, options: PrintDiffOptions): void {
+export function printDiffResult(raw: DiffScanResult, options: PrintDiffOptions): void {
   setColorEnabled(options.color ?? true)
+  // The verdict and the counts come from `raw`: two file names can print the same.
+  const result = printable(raw)
   const gating = new Set(gatingIssues(result, options.failOn))
 
   console.log()
@@ -71,7 +74,7 @@ export function printDiffResult(result: DiffScanResult, options: PrintDiffOption
   }
   if (result.unchecked.length > 0) {
     // A file a scanner could not analyse is a blind spot: never let a passing check hide it.
-    console.log(`  ${YELLOW}${result.unchecked.length} changed file(s) not checked — the scanner could not analyse them, so their findings are unknown:${RESET}`)
+    console.log(`  ${YELLOW}${countUncheckedFiles(result)} changed file(s) not checked — the scanner could not analyse them, so their findings are unknown:${RESET}`)
     for (const u of result.unchecked) console.log(`    ${GRAY}${u.file_path} (${u.scanner}: ${u.reason})${RESET}`)
   }
   if (result.excluded.length > 0) {
@@ -83,10 +86,10 @@ export function printDiffResult(result: DiffScanResult, options: PrintDiffOption
     console.log(`  ${GRAY}Report only — add --fail-on <severity> to gate the change.${RESET}`)
   } else if (gating.size > 0) {
     console.log(`  ${RED}${BOLD}✖ Check fails${RESET} — ${gating.size} new violation(s) at ${options.failOn} or above.`)
-  } else if (crashedFiles(result).length > 0) {
-    console.log(`  ${RED}${BOLD}✖ Check could not be completed${RESET} — ${crashText(result)}`)
+  } else if (crashedFiles(raw).length > 0) {
+    console.log(`  ${RED}${BOLD}✖ Check could not be completed${RESET} — ${printableText(crashText(raw))}`)
   } else {
-    console.log(`  ${GREEN}✓ Check passes${RESET} — no new violation at ${options.failOn} or above.${uncheckedText(result)} ${GRAY}The rendered page still needs its own check.${RESET}`)
+    console.log(`  ${GREEN}✓ Check passes${RESET} — no new violation at ${options.failOn} or above.${uncheckedText(raw)} ${GRAY}The rendered page still needs its own check.${RESET}`)
   }
   console.log()
 }

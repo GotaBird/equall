@@ -1,16 +1,18 @@
+import { parserNotice } from './utils/parsers.js'
 import { resolve } from 'node:path'
 import { discoverFiles, fileTypeForPath, sanitizeVirtualPath } from './discover.js'
 import { getAvailableScanners } from './scanners/index.js'
 import { computeScanResult } from './scoring/score.js'
-import { computeCoverage, honestTestedCriteria } from './coverage.js'
+import { computeCoverage, honestTestedCriteria, withUncheckedFiles } from './coverage.js'
 import { computeConformance } from './conformance/index.js'
 import { computeConfidenceFlags } from './confidence/index.js'
 import { getCriteriaForStandardLevel } from './wcag-catalog.js'
-import { fingerprint } from './utils/fingerprint.js'
+import { identified } from './utils/fingerprint.js'
 import { errorText } from './utils/error-text.js'
 import { trimCommentEnd } from './utils/text-trim.js'
 import { isDocumentUnit } from './utils/html-extract.js'
 import { clearVueTemplateCache, hasNonHtmlTemplate, vueTemplateParseFailed, vueRawTextSwallow } from './utils/vue-template.js'
+import { clearCommentCache } from './utils/js-comments.js'
 import { clearJsxMarkupCache, jsxMarkup } from './utils/jsx-markup.js'
 import { partitionPageLevelIssues, summarizeReclassified } from './rules/page-level.js'
 import { mergeCrossEngineDuplicates } from './rules/equivalence.js'
@@ -95,6 +97,7 @@ export async function runScan(options: RunScanOptions = {}): Promise<ScanResult>
     // Parsed files are only shared within one scan: a long-lived host keeps none.
     clearVueTemplateCache()
     clearJsxMarkupCache()
+    clearCommentCache()
   }
 }
 
@@ -116,9 +119,10 @@ async function scan(options: RunScanOptions): Promise<ScanResult> {
 
   // 1. Get files — from in-memory buffers (T1.1) or by discovering them on disk.
   const inMemory = options.files != null
+  const unread: Pick<FileEntry, 'path' | 'type'>[] = []
   const files = inMemory
     ? buildFileEntries(options.files!, rootPath)
-    : await discoverFiles(rootPath, scanOptions)
+    : await discoverFiles(rootPath, scanOptions, diagnostics, unread)
 
   // 1b. File-based route detection — disk mode only (a buffer has no project tree to
   // derive routes from). Runs BEFORE the early returns: a Pages-Router project of plain
@@ -131,7 +135,9 @@ async function scan(options: RunScanOptions): Promise<ScanResult> {
     diagnostics.push('[routes] skipped for in-memory input — no project tree to derive routes from.')
   }
 
-  if (files.length === 0) {
+  // A file that could not be read was still found: it counts, and is listed in `unchecked`.
+  const fileCount = files.length + unread.length
+  if (fileCount === 0) {
     const result = computeScanResult([], 0, [], Date.now() - startTime, scanOptions.wcag_level)
     return attachEmptyReport(result, files, scanOptions, diagnostics, detection)
   }
@@ -141,7 +147,7 @@ async function scan(options: RunScanOptions): Promise<ScanResult> {
   const scanners = (await getAvailableScanners()).filter(s => !disabled.has(s.name))
   if (scanners.length === 0) {
     diagnostics.push('No scanners available. Install axe-core and jsdom for HTML scanning.')
-    const result = computeScanResult([], files.length, [], Date.now() - startTime, scanOptions.wcag_level)
+    const result = computeScanResult([], fileCount, [], Date.now() - startTime, scanOptions.wcag_level)
     return attachEmptyReport(result, files, scanOptions, diagnostics, detection)
   }
 
@@ -188,6 +194,12 @@ async function scan(options: RunScanOptions): Promise<ScanResult> {
     if (!failedScanners.has(scanner.name)) continue
     for (const file of files) {
       if (scanner.fileTypes.includes(file.type)) unchecked.push({ scanner: scanner.name, file_path: file.path, reason: 'analysis_error' })
+    }
+  }
+
+  for (const scanner of scanners) {
+    for (const file of unread) {
+      if (scanner.fileTypes.includes(file.type)) unchecked.push({ scanner: scanner.name, file_path: file.path, reason: 'read_error' })
     }
   }
 
@@ -262,19 +274,22 @@ async function scan(options: RunScanOptions): Promise<ScanResult> {
   // Computed BEFORE scoring so the genuinely-exercised set feeds the honest
   // criteria_tested + POUR n/a gating. The reclassified summary is what honestTestedCriteria
   // subtracts (page-level rules that can't be verified on a fragment).
-  const coverage = computeCoverage(scanners, files, failedScanners, analysing)
+  // `unchecked` is complete here: every file a scanner could not read is already in it.
+  const ifAllChecked = computeCoverage(scanners, files, failedScanners, analysing)
+  const coverage = withUncheckedFiles(ifAllChecked, unchecked)
+  const notFullyChecked = new Set(ifAllChecked.auto_criteria.filter((c) => !coverage.auto_criteria.includes(c)))
   coverage.reclassified = summarizeReclassified(reclassified)
   const exercised = honestTestedCriteria(coverage, coverage.reclassified)
 
   // 8. Compute score (only counted issues affect scoring: not ignored, not review-only). `exercised` drives the honest
   // criteria_tested and the POUR n/a gating; `criteriaCovered` stays the stored capable union.
   const durationMs = Date.now() - startTime
-  const result = computeScanResult(counted, files.length, scannersUsed, durationMs, scanOptions.wcag_level, criteriaCovered, criteriaTotal, exercised)
+  const result = computeScanResult(counted, fileCount, scannersUsed, durationMs, scanOptions.wcag_level, criteriaCovered, criteriaTotal, exercised)
 
   // 9. Attach stable fingerprints — identity for diff-aware scanning.
   // Metadata only: does not affect scoring (computed above from `active`).
   const withFingerprint = (list: EquallIssue[]): EquallIssue[] =>
-    list.map((issue) => ({ ...issue, fingerprint: fingerprint(issue) }))
+    list.map(identified)
 
   // Include ignored issues in output for transparency, update count
   // Each group in a stable order (file, position, rule, identity), so the same code always
@@ -294,7 +309,7 @@ async function scan(options: RunScanOptions): Promise<ScanResult> {
   // above. Same additive-attach pattern as coverage (absent on the early-return paths).
   // Pass ALL issues (active + ignored) so conformance can count accepted_exceptions per criterion;
   // it re-filters to active for the failing set, so the ignored ones never become failures.
-  result.criterion_conformance = computeConformance(scanOptions.wcag_level, scanOptions.standard ?? 'wcag22', result.issues, coverage)
+  result.criterion_conformance = computeConformance(scanOptions.wcag_level, scanOptions.standard ?? 'wcag22', result.issues, coverage, notFullyChecked)
 
   // 12. Stamp the standard the conformance view was rendered against.
   result.standard = scanOptions.standard ?? 'wcag22'
@@ -304,6 +319,8 @@ async function scan(options: RunScanOptions): Promise<ScanResult> {
   // attached ([] when none) for a stable JSON shape.
   result.confidence_flags = confidenceFlags(files, diagnostics)
 
+  const notice = parserNotice()
+  if (notice) diagnostics.push(notice)
   // An empty file holds nothing to check: no finding can be missing from it, so it is not
   // `unchecked`, but no scanner counts it as analysed either.
   for (const file of files) {
@@ -319,9 +336,12 @@ async function scan(options: RunScanOptions): Promise<ScanResult> {
   // 14b. What was really analysed, for the gates: how many files at least one scanner read, and
   // which scanners could read none of theirs. A file skipped for its language is not a failure.
   result.summary.files_analysed = new Set(analysed.map((a) => a.file_path)).size
+  // Neither is a file without any markup: there was nothing in it to find. Nor one that could not
+  // be read: the scanner never had it.
+  const notItsFault = new Set([...files.filter((f) => !f.content.includes('<')), ...unread].map((f) => f.path))
   result.scanner_failures = scanners
     .filter((s) => failedScanners.has(s.name)
-      || (!analysing.has(s.name) && unchecked.some((u) => u.scanner === s.name && u.reason !== 'language_skipped')))
+      || (!analysing.has(s.name) && unchecked.some((u) => u.scanner === s.name && u.reason !== 'language_skipped' && !notItsFault.has(u.file_path))))
     .map((s) => s.name)
     .sort()
 

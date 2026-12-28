@@ -1,7 +1,10 @@
 import type { ScanResult, EquallIssue, Severity, WcagLevel, WcagStandard, ConformanceVerdict } from '../types.js'
 import { getCriteriaForStandardLevel, getCriterion } from '../wcag-catalog.js'
 import { countNotFullyChecked } from '../coverage.js'
+import { REASON_UNCHECKED_FILES } from '../conformance/index.js'
+import { failureText, noScoreText } from '../exit-code.js'
 import { isBeyondTarget } from '../scoring/score.js'
+import { printable } from './printable.js'
 import { sanitizeIgnoreReason } from '../utils/ignore-reason.js'
 import { BOLD, GRAY, RESET, RED, YELLOW, GREEN, CYAN, WHITE, BG_RED, BG_YELLOW, BG_GREEN, setColorEnabled } from './color.js'
 
@@ -27,6 +30,8 @@ const BP_HINTS: Record<string, string> = {
   'landmark-contentinfo-is-top-level': 'Contentinfo landmarks should not be nested',
   'skip-link': 'Skip links let keyboard users jump past repeated content',
   'jsx-a11y/no-redundant-roles': "The role repeats the element's implicit role: unnecessary, remove it",
+  'jsx-a11y/no-autofocus': 'Moving the focus on load can make screen reader users miss what comes before',
+  'jsx-a11y/prefer-tag-over-role': 'An HTML element with this role exists: prefer it when it fits',
 }
 
 
@@ -197,8 +202,9 @@ function partitionIssues(result: ScanResult, target: WcagLevel): ReportIssues {
   return parts
 }
 
-export function printResult(result: ScanResult, options: PrintOptions = {}): void {
+export function printResult(raw: ScanResult, options: PrintOptions = {}): void {
   setColorEnabled(options.color ?? true)
+  const result = printable(raw)
   const target = options.targetLevel ?? 'AA'
   const standard = options.standard ?? 'wcag22'
   const parts = partitionIssues(result, target)
@@ -226,23 +232,31 @@ export function printResult(result: ScanResult, options: PrintOptions = {}): voi
   // first without scrolling. The score (a trend indicator) sits just above the
   // Support Summary, whose bucket line is the final content line.
   const verdict = formatVerifiedSubset(result, target)
-  if (result.summary.files_analysed === 0) {
+  const noScore = noScoreText(result)
+  if (noScore) {
     // Nothing was checked: a score here would read as a result.
-    console.log(`  ${YELLOW}${BOLD}No score${RESET} — no file could be analysed.`)
+    console.log(`  ${YELLOW}${BOLD}No score${RESET} — ${noScore}.`)
   } else {
     console.log(`  ${scoreBg(result.score)}${BOLD}${WHITE}  ${result.score}  ${RESET}  ${GRAY}${standardLabel(standard)} · score is a trend indicator${RESET}`)
   }
-  if (result.scanner_failures?.length) {
-    console.log(`  ${YELLOW}${result.scanner_failures.join(', ')} failed and checked nothing: what they would have found is missing.${RESET}`)
+  const failures = failureText(result)
+  if (failures) {
+    console.log(`  ${YELLOW}${failures}: what they would have found is missing.${RESET}`)
   }
   // Next to the score: what it does not cover.
-  const partial = countNotFullyChecked(result.unchecked)
+  const partial = countNotFullyChecked(raw.unchecked, target)
   if (partial > 0) {
-    console.log(`  ${YELLOW}${partial} of ${result.summary.files_scanned} files could not be fully checked: findings may be missing from the score and from the verdicts.${RESET}`)
+    console.log(`  ${YELLOW}${partial} of ${result.summary.files_scanned} ${result.summary.files_scanned === 1 ? 'file' : 'files'} could not be fully checked${unreadText(result)}: findings may be missing from the score and from the verdicts.${RESET}`)
   }
   console.log(`  ${verdict.failing > 0 ? RED : GRAY}${verdict.line}${RESET}`)
   console.log()
   printSupportSummary(result, target, options)
+}
+
+// How many of them could not be read at all.
+function unreadText(result: ScanResult): string {
+  const unread = new Set((result.unchecked ?? []).filter((u) => u.reason === 'read_error').map((u) => u.file_path)).size
+  return unread > 0 ? ` (${unread} could not be read)` : ''
 }
 
 function printSummary(result: ScanResult, parts: ReportIssues, options: PrintOptions): void {
@@ -553,16 +567,32 @@ function printIgnored(ignored: EquallIssue[]): void {
 function printManualReview(result: ScanResult, standard: WcagStandard, target: WcagLevel): void {
   const allForLevel = getCriteriaForStandardLevel(standard, target)
   const coveredSet = new Set(result.coverage?.auto_criteria ?? result.criteria_covered)
-  const untested = allForLevel.filter(c => !coveredSet.has(c.id))
-  if (untested.length === 0) return
+  const verdicts = new Map((result.criterion_conformance ?? []).map((c) => [c.criterion, c]))
+  // A criterion that already fails is not one automation can't verify.
+  const untested = allForLevel.filter(c => !coveredSet.has(c.id) && verdicts.get(c.id)?.verdict !== 'fail')
+  const isUnchecked = (id: string) => verdicts.get(id)?.reason === REASON_UNCHECKED_FILES
+  const manual = untested.filter((c) => !isUnchecked(c.id))
+  const unchecked = untested.filter((c) => isUnchecked(c.id))
 
-  console.log(`  ${BOLD}Needs manual review${RESET} ${GRAY}— ${untested.length} criteria automation can't verify${RESET}`)
-  for (const c of untested) {
-    const principle = c.pour.charAt(0).toUpperCase() + c.pour.slice(1)
-    console.log(`  ${GRAY}${c.id}${RESET}  ${c.name} ${GRAY}— ${principle}${RESET}`)
+  const list = (criteria: typeof untested) => {
+    for (const c of criteria) {
+      const principle = c.pour.charAt(0).toUpperCase() + c.pour.slice(1)
+      console.log(`  ${GRAY}${c.id}${RESET}  ${c.name} ${GRAY}— ${principle}${RESET}`)
+    }
+    console.log()
   }
-  console.log()
+  if (manual.length > 0) {
+    console.log(`  ${BOLD}Needs manual review${RESET} ${GRAY}— ${manual.length} criteria automation can't verify${RESET}`)
+    list(manual)
+  }
+  if (unchecked.length > 0) {
+    console.log(`  ${BOLD}Files not checked${RESET} ${GRAY}— ${unchecked.length} ${plural(unchecked.length, 'criterion', 'criteria')} automation can verify once every file is read. ${UNCHECKED_LIST_HINT}${RESET}`)
+    list(unchecked)
+  }
 }
+
+// Where to find the files behind "files not checked".
+const UNCHECKED_LIST_HINT = 'Run with --json: `unchecked` lists the files and why.'
 
 // Scanners used — transparency about what ran. Verbose-only, to keep the default output tight.
 function printScanners(result: ScanResult): void {
@@ -617,8 +647,10 @@ function printSupportSummary(result: ScanResult, target: WcagLevel, options: Pri
     }
     console.log(`  ${BOLD}Per-criterion${RESET} ${GRAY}— ${standardLabel(result.standard ?? 'wcag22')}, ${target} target${RESET}`)
     for (const e of entries) {
-      console.log(`  ${mark[e.verdict]} ${GRAY}${e.criterion}${RESET}  ${e.name}  ${label[e.verdict]}`)
+      const text = e.reason === REASON_UNCHECKED_FILES ? `${GRAY}Not evaluated — files not checked${RESET}` : label[e.verdict]
+      console.log(`  ${mark[e.verdict]} ${GRAY}${e.criterion}${RESET}  ${e.name}  ${text}`)
     }
+    if (entries.some((e) => e.reason === REASON_UNCHECKED_FILES)) console.log(`  ${GRAY}Files not checked. ${UNCHECKED_LIST_HINT}${RESET}`)
     console.log()
   }
 

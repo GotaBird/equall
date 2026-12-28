@@ -3,9 +3,11 @@ import { readFile, realpath, stat } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import { promisify } from 'node:util'
 import { scanBuffer, foldOccurrences } from './scan.js'
+import { getAvailableScanners } from './scanners/index.js'
 import { fileTypeForPath, isDefaultExcluded } from './discover.js'
 import { isBeyondTarget } from './scoring/score.js'
 import { gitProgram } from './utils/git-path.js'
+import { isInTree } from './utils/tree-files.js'
 import type { EquallIssue, UncheckedFile, WcagLevel } from './types.js'
 
 const execFileAsync = promisify(execFile)
@@ -22,6 +24,7 @@ export interface DiffScanOptions {
   workingTree?: boolean
   cwd?: string                 // Repo root (default process.cwd())
   level?: WcagLevel            // WCAG target, forwarded to scanBuffer (default 'AA')
+  disableScanners?: string[]   // Scanner names to skip, forwarded to scanBuffer
 }
 
 // Diff-aware result: only the new violations are surfaced. `legacy` is surfaced for honesty (it
@@ -64,7 +67,7 @@ export interface DiffScanResult {
     new_ignored_count?: number         // always set by runDiffScan
     not_testable_count: number
     excluded_count: number
-    unchecked_count: number
+    unchecked_count: number            // entries of `unchecked`: one per scanner and file, not one per file
   }
 }
 
@@ -187,12 +190,15 @@ async function addedLines(cwd: string, fromSha: string, toSha: string | null, pa
   }
 }
 
+const UNREAD = Symbol('unread')
+
 // Where the head side of the diff comes from: a commit (default) or the working tree.
 // Same contract for both: the changed files (paths relative to the repository root), the
-// content of one of them on the head side (null when unreadable), and its added lines.
+// content of one of them on the head side (null when there is no text to scan, UNREAD when the
+// file is there and cannot be read), and its added lines.
 interface HeadSource {
   changed(mergeBase: string): Promise<ChangedFile[]>
-  read(path: string): Promise<string | null>
+  read(path: string): Promise<string | null | typeof UNREAD>
   added(mergeBase: string, path: string): Promise<Array<[number, number]> | null>
 }
 
@@ -217,11 +223,14 @@ async function workingTreeHead(cwd: string): Promise<HeadSource> {
       return [...tracked, ...untracked]
     },
     read: async (path) => {
+      if (!(await isInTree(root, path))) return null // a link: what it points to is not this file
       let content: string
       try {
         content = await readFile(join(root, path), 'utf-8')
-      } catch {
-        return null // a directory (submodule), a broken link, or removed since the listing
+      } catch (error) {
+        // A directory (submodule), or a file removed since the listing: nothing to scan.
+        const gone = ['EISDIR', 'ENOENT', 'ENOTDIR'].includes((error as NodeJS.ErrnoException).code ?? '')
+        return gone ? null : UNREAD
       }
       // A NUL byte means binary content under a markup extension: not statically testable.
       return content.includes('\0') ? null : content
@@ -340,7 +349,8 @@ export async function runDiffScan(options: DiffScanOptions): Promise<DiffScanRes
   let filesScanned = 0
 
   // Compare occurrence by occurrence, then fold the classified head issues (foldClassified).
-  const scanOptions = { level, keepOccurrences: true }
+  const disableScanners = options.disableScanners ?? []
+  const scanOptions = { level, disableScanners, keepOccurrences: true }
   const active = (issues: EquallIssue[]) => issues.filter((i) => !i.ignored)
   const ignoredOnly = (issues: EquallIssue[]) => issues.filter((i) => i.ignored)
 
@@ -360,6 +370,13 @@ export async function runDiffScan(options: DiffScanOptions): Promise<DiffScanRes
     }
 
     const headContent = await head.read(file.path)
+    if (headContent === UNREAD) {
+      const type = fileTypeForPath(file.path)
+      for (const scanner of await getAvailableScanners()) {
+        if (scanner.fileTypes.includes(type) && !disableScanners.includes(scanner.name)) unchecked.push({ scanner: scanner.name, file_path: file.path, reason: 'read_error' })
+      }
+      continue
+    }
     if (headContent == null) {
       // Present in the name-status diff but unreadable at HEAD (e.g. submodule) — be honest.
       notTestable.push(file.path)
@@ -424,16 +441,22 @@ export async function runDiffScan(options: DiffScanOptions): Promise<DiffScanRes
   }
 }
 
+// `unchecked` has one entry per scanner and file: count each file once.
+export function countUncheckedFiles(result: DiffScanResult): number {
+  return new Set((result.unchecked ?? []).map((u) => u.file_path)).size
+}
+
 // Always-formulated diff guardrail (T1.3): a single line that never claims "clean/done",
 // even at zero new — it always names the legacy debt, the untested files, and the next step.
 // Findings introduced but not counted (review-only, advisory) are named only when present.
 export function formatDiffGuardrail(result: DiffScanResult): string {
-  const { new_count, new_review_only_count = 0, new_advisory_count = 0, new_ignored_count = 0, legacy_count, not_testable_count, unchecked_count = 0 } = result.summary
+  const { new_count, new_review_only_count = 0, new_advisory_count = 0, new_ignored_count = 0, legacy_count, not_testable_count } = result.summary
+  const uncheckedFiles = countUncheckedFiles(result)
   const uncounted = [
     new_review_only_count > 0 ? `${new_review_only_count} new to review` : '',
     new_advisory_count > 0 ? `${new_advisory_count} new advisory` : '',
     new_ignored_count > 0 ? `${new_ignored_count} newly silenced` : '',
   ].filter(Boolean)
-  const blind = unchecked_count > 0 ? [`${unchecked_count} not checked`] : []
+  const blind = uncheckedFiles > 0 ? [`${uncheckedFiles} not checked`] : []
   return [`${new_count} new`, ...uncounted, `${legacy_count} legacy`, ...blind, `${not_testable_count} not statically testable`].join(' · ') + ' → run the rendered check'
 }

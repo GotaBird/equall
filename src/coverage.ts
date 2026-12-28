@@ -6,13 +6,15 @@ import type {
   CoverageStatus,
   ReclassifiedRule,
   UncheckedFile,
+  WcagLevel,
 } from './types.js'
 
-// How many files could not be fully checked. A page whose only gap is its reading level, skipped
-// because it is not in English, is not one of them.
-export function countNotFullyChecked(unchecked: UncheckedFile[] = []): number {
+// How many files could not be fully checked. The reading level (3.1.5, AAA) is skipped on a page
+// that is not in English: a gap for a AAA target, where 3.1.5 has a verdict and loses its
+// support, and outside the question for any other target.
+export function countNotFullyChecked(unchecked: UncheckedFile[] = [], target: WcagLevel = 'AA'): number {
   return new Set(unchecked
-    .filter((u) => u.reason !== 'language_skipped' || u.scanner !== 'readability')
+    .filter((u) => target === 'AAA' || u.reason !== 'language_skipped' || u.scanner !== 'readability')
     .map((u) => u.file_path)).size
 }
 
@@ -62,6 +64,10 @@ export function computeCoverage(
     return { criterion, status, scanners: coverers }
   })
 
+  return report(criteria)
+}
+
+function report(criteria: CriterionCoverage[]): CoverageReport {
   const counts: Record<CoverageStatus, number> = { auto: 0, partial: 0, manual: 0 }
   for (const c of criteria) counts[c.status]++
 
@@ -70,6 +76,14 @@ export function computeCoverage(
     counts,
     auto_criteria: criteria.filter((c) => c.status === 'auto').map((c) => c.criterion),
   }
+}
+
+// A scanner that left a file unchecked did not fully test its criteria: a failure can hide in that
+// file. They become `partial`, however many files were checked.
+export function withUncheckedFiles(coverage: CoverageReport, unchecked: UncheckedFile[]): CoverageReport {
+  const incomplete = new Set(unchecked.map((u) => u.scanner))
+  return report(coverage.criteria.map((c) =>
+    c.status === 'auto' && c.scanners.some((s) => incomplete.has(s)) ? { ...c, status: 'partial' } : c))
 }
 
 // The honest "criteria_tested" set — the criteria genuinely EXERCISED on this
