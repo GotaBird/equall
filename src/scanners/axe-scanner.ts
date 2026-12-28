@@ -12,7 +12,9 @@ import type {
 } from '../types.js'
 import { errorText } from '../utils/error-text.js'
 import { SOURCE_OFFSET_MARKER } from '../utils/vue-template.js'
-import { extractHtml, wrapFragment, DYNAMIC_MARKER_PREFIX, COMPONENT_MARKER, FRAGMENT_PREFIX } from '../utils/html-extract.js'
+import { extractHtml, wrapFragment, FRAGMENT_PREFIX } from '../utils/html-extract.js'
+import { withoutIdScopes } from '../utils/jsx-markup.js'
+import { COMPONENT_MARKER, DYNAMIC_MARKER_PREFIX } from '../utils/markers.js'
 import { ComponentSource, LineIndex, domSignatureCounts, elementSignature, locateHtmlElement, type SourceLocation } from '../utils/source-location.js'
 
 // axe-core compiled once per process, then run in each document's own VM context.
@@ -172,6 +174,9 @@ function pourFromCriterion(criterion: string): PourPrinciple | null {
   }
 }
 
+// The extraction's markers, where the parser read them as text.
+const TEXT_MARKERS = / data-eq-[\w:.-]+="\d*"/g
+
 export class AxeScanner implements ScannerAdapter {
   name = 'axe-core'
   version = ''
@@ -209,15 +214,9 @@ export class AxeScanner implements ScannerAdapter {
     // Only scan files that actually contain renderable HTML.
     const scannableFiles = htmlFiles.filter((f) => {
       if (f.type === 'html') return true
-      // Astro/Svelte are markup-first: the template lives at the top level (no
-      // `return`), so scan as soon as there's a tag. extractHtml strips their
-      // frontmatter/script/style blocks before axe sees the content.
-      if (f.type === 'astro' || f.type === 'svelte') return f.content.includes('<')
-      // JSX/TSX/Vue component files: only those that actually render HTML.
-      return f.content.includes('<') && (
-        f.content.includes('return') ||
-        f.content.includes('<template')
-      )
+      if (f.type === 'vue') return f.content.includes('<template')
+      // Other component files: as soon as there is a tag. extractHtml keeps the markup only.
+      return f.content.includes('<')
     })
 
     const allIssues: EquallIssue[] = []
@@ -287,6 +286,11 @@ export class AxeScanner implements ScannerAdapter {
               el.removeAttribute(a.name)
             } else if (a.name === COMPONENT_MARKER || a.name.startsWith(DYNAMIC_MARKER_PREFIX)) el.removeAttribute(a.name)
           }
+          // Markup inside <textarea>, <script>… is text to the parser, markers included: an
+          // offset left there would make a fingerprint depend on the position of the element.
+          for (const child of Array.from(el.childNodes)) {
+            if (child.nodeType === 3 && child.nodeValue?.includes('data-eq-')) child.nodeValue = child.nodeValue.replace(TEXT_MARKERS, '')
+          }
         }
       }
 
@@ -347,11 +351,11 @@ export class AxeScanner implements ScannerAdapter {
             // metadata only: the fingerprint and the dedup key never read it.
             line: location?.line ?? null,
             column: location?.column ?? null,
-            html_snippet: node.html?.slice(0, 200) ?? null,
+            html_snippet: node.html ? withoutIdScopes(node.html).slice(0, 200) : null,
             severity: mapSeverity(violation.impact),
             message: `${violation.help} (${violation.id})`,
             help_url: violation.helpUrl ?? null,
-            suggestion: node.failureSummary ?? null,
+            suggestion: node.failureSummary ? withoutIdScopes(node.failureSummary) : null,
             ...(reviewReason ? { review_only: true, review_reason: reviewReason } : {}),
           })
         }
