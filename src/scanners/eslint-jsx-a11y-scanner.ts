@@ -7,6 +7,7 @@ import { astroParser } from '../utils/parsers.js'
 import { fingerprint } from '../utils/fingerprint.js'
 import { sanitizeIgnoreReason } from '../utils/ignore-reason.js'
 import { extractHtml } from '../utils/html-extract.js'
+import { a11ySeveritiesOnly } from '../utils/inline-rules.js'
 import { hasInlineRuleConfig } from '../utils/js-comments.js'
 import { jsxMarkup } from '../utils/jsx-markup.js'
 import type {
@@ -256,7 +257,7 @@ export class EslintJsxA11yScanner implements ScannerAdapter {
         },
         rules: a11yRules,
         languageOptions: {
-          parser: tsParser.default ?? tsParser,
+          parser: a11ySeveritiesOnly(tsParser.default ?? tsParser, jsxA11y.rules),
           parserOptions: {
             ecmaFeatures: { jsx: true },
           },
@@ -271,7 +272,7 @@ export class EslintJsxA11yScanner implements ScannerAdapter {
         },
         rules: a11yRules,
         languageOptions: {
-          parser: astroParser as Linter.Parser,
+          parser: a11ySeveritiesOnly(astroParser, jsxA11y.rules),
           parserOptions: {
             parser: tsParser.default ?? tsParser,
             extraFileExtensions: ['.astro'],
@@ -281,7 +282,7 @@ export class EslintJsxA11yScanner implements ScannerAdapter {
       },
     ]
     // The repository's own eslint.config.* is never read (overrideConfigFile: true), so the
-    // scanned code can only change what runs through inline comments.
+    // scanned code can only change what runs through inline comments (see a11ySeveritiesOnly).
     const eslint = new ESLint({ overrideConfigFile: true, overrideConfig, cwd: context.root_path })
 
     const allIssues: EquallIssue[] = []
