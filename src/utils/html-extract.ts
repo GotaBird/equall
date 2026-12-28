@@ -1,6 +1,7 @@
 import { ONE_LEVEL_BRACE_EXPR } from './fingerprint.js'
 import { extractVueTemplate } from './vue-template.js'
 import { jsxMarkup } from './jsx-markup.js'
+import { closeHidingElements } from './self-closing.js'
 import { delimitedBlocks, firstTemplateContent, replaceBlocks, returnedMarkup } from './markup-scan.js'
 
 // A dynamic attribute value in attribute position: `attrName={ …expr… }`. The `=` is glued
@@ -101,14 +102,14 @@ export function extractHtml(content: string, type: string, options: ExtractOptio
     // Read from the syntax tree (see jsx-markup.ts). A file the parser cannot read falls back
     // to the first returned markup, and the scan reports it as not fully checked.
     const markup = jsxMarkup(content, type, mark)
-    if (markup !== null) return neutralize(mapJsxAttributeNames(markup))
+    if (markup !== null) return closeHidingElements(neutralize(mapJsxAttributeNames(markup)))
     const span = returnedMarkup(content)
-    return neutralize(span ? mapJsxAttributeNames(content.slice(...span)) : '')
+    return closeHidingElements(neutralize(span ? mapJsxAttributeNames(content.slice(...span)) : ''))
   }
 
   if (type === 'svelte') {
     // Remove script and style blocks, keep the HTML template
-    return dropScriptsAndStyles(mark ? markComponentTags(content) : content).trim()
+    return closeHidingElements(dropScriptsAndStyles(mark ? markComponentTags(content) : content).trim())
   }
 
   if (type === 'astro') {
@@ -119,7 +120,7 @@ export function extractHtml(content: string, type: string, options: ExtractOptio
     // treats unknown tags as inert custom elements and expressions as text. Dynamic
     // attribute values (class={x}, aria-selected={i === 0}) are neutralized so they don't
     // mangle the tag and produce phantom violations.
-    return neutralize(dropScriptsAndStyles(content.replace(/^---[\s\S]*?---\n?/, '')).trim())
+    return closeHidingElements(neutralize(dropScriptsAndStyles(content.replace(/^---[\s\S]*?---\n?/, '')).trim()))
   }
 
   return content
