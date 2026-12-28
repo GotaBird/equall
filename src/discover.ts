@@ -1,7 +1,7 @@
 import { readFile } from 'node:fs/promises'
 import { resolve, extname } from 'node:path'
 import { normalize as posixNormalize } from 'node:path/posix'
-import { globby } from 'globby'
+import { listTree } from './utils/tree-files.js'
 import type { FileEntry, FileType, ScanOptions } from './types.js'
 
 // Map file extensions to our FileType
@@ -89,7 +89,9 @@ export function isDefaultExcluded(path: string): boolean {
 
 export async function discoverFiles(
   rootPath: string,
-  options: ScanOptions
+  options: ScanOptions,
+  diagnostics?: string[],
+  unread?: Pick<FileEntry, 'path' | 'type'>[], // filled with the files that could not be read
 ): Promise<FileEntry[]> {
   const includePatterns = options.include_patterns.length > 0
     ? options.include_patterns
@@ -100,16 +102,15 @@ export async function discoverFiles(
     ...options.exclude_patterns,
   ]
 
-  const paths = await globby(includePatterns, {
-    cwd: rootPath,
-    ignore: excludePatterns,
-    absolute: false,
-    gitignore: true,
-  })
+  const { paths, links } = await listTree(rootPath, includePatterns, excludePatterns)
+  if (links > 0) {
+    // Only how many: where a link leads is not the report's business.
+    diagnostics?.push(`[discovery] ${links} symbolic link${links > 1 ? 's were' : ' was'} not followed. To check a linked folder, scan it directly.`)
+  }
 
   const files: FileEntry[] = []
 
-  // globby returns files in filesystem-walk order, which varies between runs and machines.
+  // The files come in filesystem-walk order, which varies between runs and machines.
   // Sort so every scan of the same tree sees the same files in the same order.
   for (const relativePath of [...paths].sort()) {
     const absolutePath = resolve(rootPath, relativePath)
@@ -123,8 +124,11 @@ export async function discoverFiles(
         content,
         type,
       })
-    } catch {
-      // Skip unreadable files
+    } catch (error) {
+      // The other files are still scanned, and the result says that this one was not.
+      const code = (error as NodeJS.ErrnoException).code
+      unread?.push({ path: relativePath, type: fileTypeForPath(relativePath) })
+      diagnostics?.push(`[discovery] ${relativePath} could not be read and was not checked${code ? ` (${code})` : ''}`)
     }
   }
 

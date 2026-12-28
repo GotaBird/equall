@@ -10,6 +10,7 @@ import { BOLD, GRAY, RESET, GREEN, YELLOW, setColorEnabled, shouldUseColor } fro
 import { findIgnores, removeIgnore, clearAllIgnores, addIgnore, addIgnoreFile, checkLineIgnore } from './ignores.js'
 import { computeExitCode, incompleteScanReason } from './exit-code.js'
 import { runDiffScan } from './diff-scan.js'
+import { printable, printableText } from './output/printable.js'
 import { printDiffResult } from './output/diff.js'
 import { SEVERITIES, isSeverity, resolveBaseRef, computeDiffExitCode, formatAnnotations, formatStepSummary } from './ci/diff-gate.js'
 import { ENGINE_VERSION } from './engine-version.js'
@@ -137,7 +138,7 @@ Supported files: .html .htm .jsx .tsx .vue .svelte .astro
 
       // Surface the engine's non-fatal scan warnings on stderr (the engine no longer writes to
       // stderr itself; they also travel on result.diagnostics for --json / programmatic consumers).
-      for (const d of result.diagnostics ?? []) console.warn(`  ${d}`)
+      for (const d of result.diagnostics ?? []) console.warn(`  ${printableText(d)}`)
 
       if (result.summary.files_scanned === 0) {
         if (opts.json) {
@@ -165,7 +166,7 @@ Supported files: .html .htm .jsx .tsx .vue .svelte .astro
     } catch (error) {
       spinner?.stop()
       const msg = error instanceof Error ? error.message : String(error)
-      console.error(`\n  Error: ${msg}\n`)
+      console.error(`\n  Error: ${printableText(msg)}\n`)
       process.exit(2)
     }
   })
@@ -194,7 +195,7 @@ program
     }
 
     if (opts.remove) {
-      const { removed, notFound } = await removeIgnore(rootPath, opts.remove)
+      const { removed, notFound } = printable(await removeIgnore(rootPath, opts.remove))
       if (notFound) {
         console.error(`\n  No equall-ignore found at ${opts.remove}\n`)
         process.exit(1)
@@ -249,7 +250,7 @@ program
 
     // List all ignores (default, or --list, or bare path)
     const listPath = target ? resolve(target) : rootPath
-    const ignores = await findIgnores(listPath)
+    const ignores = printable(await findIgnores(listPath))
     if (ignores.length === 0) {
       console.log('\n  No equall-ignore comments found.\n')
       return
@@ -311,7 +312,7 @@ async function runDiffCommand(
   opts: { json?: boolean; jsonOut?: string; color?: boolean; minScore?: string; diff?: string | true; failOn?: string; workingTree?: boolean },
 ): Promise<void> {
   const fail = (message: string): never => {
-    console.error(`\n  Error: ${message}\n`)
+    console.error(`\n  Error: ${printableText(message)}\n`)
     process.exit(2)
   }
   if (opts.diff === undefined && opts.workingTree) fail('--working-tree only applies with --diff (it sets the head side of the comparison).')

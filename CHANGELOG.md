@@ -23,11 +23,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   empty files, no longer reads as conformant, and the terminal report shows no score for it. When
   some files could not be fully checked, their number is printed next to the score.
 - **Exit code `2` now also means that the check could not be evaluated.** It used to mean a usage or
-  tool error only. `--min-score` exits `2` when no file could be analysed or when a scanner failed,
-  and `--fail-on` when the change makes a scanner fail on a file. A failure that the base version
-  already had is a warning and does not block. In CI, a job that runs `--min-score` on a package
-  without any UI file used to pass and now exits `2`: remove the option there.
-- **`unchecked` also lists every file of a scanner that failed outright.**
+  tool error only. `--min-score` exits `2` when no file could be analysed, when a scanner failed, or
+  when the only files with markup cannot be parsed. `--fail-on` exits `2` when the change makes a
+  scanner fail on a file. A failure that the base version already had is a warning and does not
+  block. In CI, a job that runs `--min-score` on a package without any UI file used to pass and now
+  exits `2`: remove the option there.
+- **`unchecked` also lists every file of a scanner that failed outright**, and a file that cannot be
+  read, for example without the permission. Such a file used to be left out without a word. It does
+  not block `--min-score` as long as another file was analysed.
+- **A component file without markup does not count as analysed.** Hooks and helpers in `.tsx` files
+  give the scanners nothing to check, so a package that only has these gets no score, and
+  `--min-score` exits `2` there.
 - **A Vue file whose template is not written in HTML is listed as `language_skipped`** in
   `unchecked`, instead of `parse_error`. It is still counted among the files that could not be
   fully checked, but it is not a failure: the score and `--min-score` still apply to the others.
@@ -48,8 +54,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   alike.
 - **A JSX or TSX file that cannot be parsed is listed in `unchecked`** for axe-core too, since
   only part of its markup may have been read.
-- **An invalid option of `equall scan` exits `2`, as documented, instead of `1`.** This covers unknown
-  options, and invalid values of `--level`, `--standard` and `--min-score`.
+- **Any command-line error exits `2`, as documented, instead of `1`.** This covers an unknown command,
+  `equall` without a command, an unknown option of `equall scan` or `equall ignore`, and an invalid
+  value of `--level`, `--standard` or `--min-score`.
+- **A scan stays inside the scanned folder.** Symbolic links are no longer followed, for files
+  and for folders, and `diagnostics` says how many were met. An include pattern that points
+  outside the folder is an error. `equall ignore` does not add a comment through a link. To
+  check a linked folder, scan it directly.
 
 **Before upgrading**, expect new findings on React projects, and a lower score on some. A consumer
 that tracks issues by fingerprint will see some findings of axe-core in JSX and TSX files, mostly
@@ -91,6 +102,18 @@ reads the exit code gets `2` instead of `1` when an option is invalid.
   loaded.
 - **A missing main landmark is reported as a best practice**, and so is a missing level-one
   heading when the page has a main landmark. axe-core could not finish these rules before.
+
+### Security
+
+- **The CLI and the library no longer resolve optional parser modules from the working directory.**
+  The Astro and Vue parsers now only use the modules installed with them.
+- **File names and other text from the scanned project are printed as plain text.** Control characters
+  show as an escape in the terminal report and the CI log, and a file name stays a file name in the
+  job summary. The JSON report still carries the exact values.
+- **An inline lint comment can only turn the accessibility rules on or off, or change their
+  severity.** Other ESLint rules named in a `/* eslint … */` comment of the scanned code no longer
+  run during a scan, and the options such a comment gives to an accessibility rule are ignored. A
+  finding that those options used to hide is reported again.
 
 ## [0.5.0] - 2026-12-25
 

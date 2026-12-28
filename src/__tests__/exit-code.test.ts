@@ -156,12 +156,12 @@ describe('scan exit code (integration)', () => {
     expect(run.stderr).toContain('no file could be analysed')
   }, TIMEOUT)
 
-  it('prints no score when no file could be analysed', () => {
+  it('prints no score when nothing holds markup', () => {
     mkdirSync(join(dir, 'blank'), { recursive: true })
     writeFileSync(join(dir, 'blank', 'index.html'), '\n')
     const run = runCliFull(['scan', join(dir, 'blank'), '--no-color'])
     expect(run.status).toBe(0)
-    expect(run.stdout).toContain('No score — no file could be analysed.')
+    expect(run.stdout).toContain('No score — the scanned file holds no markup.')
     expect(run.stdout).not.toMatch(/\b100\b/)
   }, TIMEOUT)
 })
