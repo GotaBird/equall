@@ -12,7 +12,9 @@ import type {
 } from '../types.js'
 import { errorText } from '../utils/error-text.js'
 import { SOURCE_OFFSET_MARKER } from '../utils/vue-template.js'
-import { extractHtml, wrapFragment, DYNAMIC_MARKER_PREFIX, COMPONENT_MARKER, FRAGMENT_PREFIX } from '../utils/html-extract.js'
+import { extractHtml, wrapFragment, FRAGMENT_PREFIX } from '../utils/html-extract.js'
+import { withoutIdScopes } from '../utils/jsx-markup.js'
+import { COMPONENT_MARKER, DYNAMIC_MARKER_PREFIX } from '../utils/markers.js'
 import { ComponentSource, LineIndex, domSignatureCounts, elementSignature, locateHtmlElement, type SourceLocation } from '../utils/source-location.js'
 
 // axe-core compiled once per process, then run in each document's own VM context.
@@ -166,6 +168,9 @@ function pourFromCriterion(criterion: string): PourPrinciple | null {
   }
 }
 
+// The extraction's markers, where the parser read them as text.
+const TEXT_MARKERS = / data-eq-[\w:.-]+="\d*"/g
+
 export class AxeScanner implements ScannerAdapter {
   name = 'axe-core'
   version = ''
@@ -275,6 +280,11 @@ export class AxeScanner implements ScannerAdapter {
               el.removeAttribute(a.name)
             } else if (a.name === COMPONENT_MARKER || a.name.startsWith(DYNAMIC_MARKER_PREFIX)) el.removeAttribute(a.name)
           }
+          // Markup inside <textarea>, <script>… is text to the parser, markers included: an
+          // offset left there would make a fingerprint depend on the position of the element.
+          for (const child of Array.from(el.childNodes)) {
+            if (child.nodeType === 3 && child.nodeValue?.includes('data-eq-')) child.nodeValue = child.nodeValue.replace(TEXT_MARKERS, '')
+          }
         }
       }
 
@@ -333,11 +343,11 @@ export class AxeScanner implements ScannerAdapter {
             // metadata only: the fingerprint and the dedup key never read it.
             line: location?.line ?? null,
             column: location?.column ?? null,
-            html_snippet: node.html?.slice(0, 200) ?? null,
+            html_snippet: node.html ? withoutIdScopes(node.html).slice(0, 200) : null,
             severity: mapSeverity(violation.impact),
             message: `${violation.help} (${violation.id})`,
             help_url: violation.helpUrl ?? null,
-            suggestion: node.failureSummary ?? null,
+            suggestion: node.failureSummary ? withoutIdScopes(node.failureSummary) : null,
             ...(reviewReason ? { review_only: true, review_reason: reviewReason } : {}),
           })
         }

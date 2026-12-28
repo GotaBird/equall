@@ -1,6 +1,7 @@
 import { ONE_LEVEL_BRACE_EXPR } from './fingerprint.js'
 import { extractVueTemplate } from './vue-template.js'
 import { jsxMarkup } from './jsx-markup.js'
+import { COMPONENT_MARKER, DYNAMIC_MARKER_PREFIX } from './markers.js'
 import { closeHidingElements } from './self-closing.js'
 import { delimitedBlocks, firstTemplateContent, replaceBlocks, returnedMarkup } from './markup-scan.js'
 
@@ -41,10 +42,6 @@ export function neutralizeAttributeExpressions(html: string, mark = false): stri
     return marker
   })
 }
-
-// Markers left in the extracted markup when `markUnverifiable` is on (see ExtractOptions).
-export const DYNAMIC_MARKER_PREFIX = 'data-eq-dyn-'
-export const COMPONENT_MARKER = 'data-eq-pc'
 
 // Mark PascalCase (component) opening tags before the HTML parser lowercases them into
 // look-alike native elements (`<Button>` → `<button>`, `<Label>` → `<label>`).
