@@ -7,6 +7,13 @@ import type { EquallIssue } from '../types.js'
 // both sites match expressions identically.
 export const ONE_LEVEL_BRACE_EXPR = '\\{(?:[^{}]|\\{[^{}]*\\})*\\}'
 
+// Rules now reported as best practices that used to count against a criterion. Their identity
+// keeps that criterion, so that a finding someone tracks or has ignored stays the same finding.
+const IDENTITY_CRITERIA = new Map([
+  ['jsx-a11y/no-autofocus', ['2.4.3']],
+  ['jsx-a11y/prefer-tag-over-role', ['4.1.2']],
+])
+
 // Stable identity for an issue.
 //
 // The fingerprint must survive cosmetic churn so diff-aware scanning (T1.2) and
@@ -17,17 +24,32 @@ export const ONE_LEVEL_BRACE_EXPR = '\\{(?:[^{}]|\\{[^{}]*\\})*\\}'
 //     be located in the source, and any added import shifts every line — every violation
 //     would look "new").
 //
-// Identity = hash of: file_path + scanner_rule_id + sorted WCAG criteria + normalized snippet.
+// Identity = hash of: file_path + scanner_rule_id + sorted WCAG criteria (or the
+// ones of IDENTITY_CRITERIA) + normalized snippet.
 // For eslint issues the "snippet" is the offending source token captured by the scanner
 // (see eslint-jsx-a11y-scanner.ts), so two violations of the same rule in the same file
 // stay distinct instead of collapsing onto one fingerprint.
 export function fingerprint(issue: EquallIssue): string {
-  const criteria = [...issue.wcag_criteria].sort()
+  const criteria = [...(IDENTITY_CRITERIA.get(issue.scanner_rule_id) ?? issue.wcag_criteria)].sort()
   const context = normalizeSnippet(issue.html_snippet)
   // JSON.stringify gives unambiguous field boundaries (quotes are escaped), so no
   // value can bleed across fields and forge a collision.
   const canonical = JSON.stringify([issue.file_path, issue.scanner_rule_id, criteria, context])
   return createHash('sha256').update(canonical).digest('hex').slice(0, 16)
+}
+
+// A label tied to no field used to be two findings, one per criterion: 1.3.1 and 3.3.2. The first
+// one stays and absorbs the second.
+const ABSORBED_CRITERIA = new Map([['jsx-a11y/label-has-associated-control', ['3.3.2']]])
+
+// The issue with its fingerprint, and the fingerprints of the findings it stands for.
+export function identified(issue: EquallIssue): EquallIssue {
+  const absorbed = ABSORBED_CRITERIA.get(issue.scanner_rule_id)
+  return {
+    ...issue,
+    fingerprint: fingerprint(issue),
+    ...(absorbed ? { merged_fingerprints: [...(issue.merged_fingerprints ?? []), fingerprint({ ...issue, wcag_criteria: absorbed })] } : {}),
+  }
 }
 
 // Strip the parts of a snippet that change without changing the issue's identity:

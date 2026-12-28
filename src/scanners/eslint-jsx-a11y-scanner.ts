@@ -52,12 +52,23 @@ const RULE_WCAG_MAP: Record<string, RuleMapping> = {
   'jsx-a11y/iframe-has-title':            { criteria: ['2.4.1', '4.1.2'], pour: 'operable' },
   'jsx-a11y/img-redundant-alt':           { criteria: ['1.1.1'], pour: 'perceivable' },
   'jsx-a11y/interactive-supports-focus':   { criteria: ['2.1.1', '2.4.7'], pour: 'operable' },
-  'jsx-a11y/label-has-associated-control': { criteria: ['1.3.1', '3.3.2'], pour: 'perceivable' },
+  // One defect, one criterion: a label tied to no control is a broken relationship (1.3.1).
+  'jsx-a11y/label-has-associated-control': { criteria: ['1.3.1'], pour: 'perceivable' },
   'jsx-a11y/lang':                        { criteria: ['3.1.2'], pour: 'understandable' },
   'jsx-a11y/media-has-caption':           { criteria: ['1.2.2', '1.2.3'], pour: 'perceivable' },
   'jsx-a11y/mouse-events-have-key-events': { criteria: ['2.1.1'], pour: 'operable' },
   'jsx-a11y/no-access-key':               { criteria: ['2.1.1'], pour: 'operable' },
-  'jsx-a11y/no-autofocus':                { criteria: ['2.4.3'], pour: 'operable' },
+  // Moving the focus on load is allowed by WCAG, and expected in a dialog or on a search page:
+  // reported as a minor best practice.
+  'jsx-a11y/no-autofocus': {
+    criteria: [],
+    pour: null,
+    severity: 'minor',
+    suggestion:
+      'The focus moves to this field on its own, so a screen reader user can miss what comes ' +
+      'before it. Keep it when the field is the purpose of the page or of the dialog it opens in; ' +
+      'remove it otherwise.',
+  },
   'jsx-a11y/no-distracting-elements':     { criteria: ['2.3.1'], pour: 'operable' },
   'jsx-a11y/no-interactive-element-to-noninteractive-role': { criteria: ['4.1.2'], pour: 'robust' },
   'jsx-a11y/no-noninteractive-element-interactions': { criteria: ['2.1.1'], pour: 'operable' },
@@ -77,7 +88,16 @@ const RULE_WCAG_MAP: Record<string, RuleMapping> = {
     helpUrl: 'https://www.w3.org/TR/html-aria/#avoid-specifying-redundant-roles',
   },
   'jsx-a11y/no-static-element-interactions': { criteria: ['2.1.1'], pour: 'operable' },
-  'jsx-a11y/prefer-tag-over-role':        { criteria: ['4.1.2'], pour: 'robust' },
+  // A role on a generic element is valid and gives the element its role: reported as a minor
+  // best practice. Missing keyboard support has its own rules.
+  'jsx-a11y/prefer-tag-over-role': {
+    criteria: [],
+    pour: null,
+    severity: 'minor',
+    suggestion:
+      'An HTML element with this role exists. It brings its semantics, and its keyboard support ' +
+      'when it has one, without extra code. Use it when it fits; the role is valid otherwise.',
+  },
   'jsx-a11y/role-has-required-aria-props': { criteria: ['4.1.2'], pour: 'robust' },
   'jsx-a11y/role-supports-aria-props':    { criteria: ['4.1.2'], pour: 'robust' },
   'jsx-a11y/scope':                       { criteria: ['1.3.1'], pour: 'perceivable' },
@@ -103,7 +123,7 @@ function mapSeverity(eslintSeverity: number): Severity {
 }
 
 // AA criteria in our RULE_WCAG_MAP — all others are Level A
-const AA_CRITERIA = new Set(['1.3.5', '2.4.6', '2.4.7', '3.1.2', '3.3.2'])
+const AA_CRITERIA = new Set(['1.3.5', '2.4.6', '2.4.7', '3.1.2'])
 
 // Slice the offending source token out of the file, using the message's reported
 // span (line/column → endLine/endColumn). The text is what gives the issue a stable
@@ -214,7 +234,7 @@ export class EslintJsxA11yScanner implements ScannerAdapter {
   coveredCriteria = [
     '1.1.1', '1.2.2', '1.2.3', '1.3.1', '1.3.5',
     '2.1.1', '2.3.1', '2.4.1', '2.4.3', '2.4.4', '2.4.6', '2.4.7',
-    '3.1.1', '3.1.2', '3.3.2',
+    '3.1.1', '3.1.2',
     '4.1.2',
   ]
 
