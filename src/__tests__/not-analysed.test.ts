@@ -124,6 +124,40 @@ describe('the files counted as analysed', () => {
   })
 })
 
+describe('axe-core on JSX files', () => {
+  const NO_NAME = '<main><button><svg /></button></main>'
+  const axe = (r: ScanResult) => r.issues.filter((i) => i.scanner === 'axe-core' && !i.review_only).map((i) => i.scanner_rule_id)
+
+  it('reads the markup of a file a lint rule throws on', async () => {
+    const r = await scan({ 'Odd.tsx': `export const Odd = () => <div role />\nexport const B = () => ${NO_NAME}` })
+    expect(axe(r)).toEqual(['button-name'])
+    expect(r.scanner_failures).toEqual(['eslint-jsx-a11y'])
+    expect(r.summary.files_analysed).toBe(1)
+  })
+
+  it('counts a file that cannot be parsed when the fallback read markup in it', async () => {
+    const r = await scan({ 'A.tsx': `export const A = () => { return (${NO_NAME}) }\nconst x = {` })
+    expect(axe(r)).toEqual(['button-name'])
+    expect(r.unchecked).toContainEqual({ scanner: 'axe-core', file_path: 'A.tsx', reason: 'parse_error' })
+    expect(r.scanner_failures).toEqual(['eslint-jsx-a11y'])
+    expect(r.summary.files_analysed).toBe(1)
+  })
+
+  it('is named as failed when it read nothing in the only file it should have read', async () => {
+    const r = await scan({ 'A.tsx': `export const A = () => ${NO_NAME}\nconst x = {` })
+    expect(r.scanner_failures).toEqual(['axe-core', 'eslint-jsx-a11y'])
+    expect(r.summary.files_analysed).toBe(0)
+    expect(passed(r)).toEqual([])
+  })
+
+  it('is not named for a file without markup', async () => {
+    const r = await scan({ 'hook.tsx': 'export const few = (x: Array<string>) => x.length < 3' })
+    expect(r.scanner_failures).toEqual([])
+    expect(r.unchecked).toEqual([])
+    expect(r.summary.files_analysed).toBe(1) // by the lint rules
+  })
+})
+
 describe('a scanner that could not parse any of its files', () => {
   const broken = 'export const Broken = () => { return (<a onClick={) }'
 
