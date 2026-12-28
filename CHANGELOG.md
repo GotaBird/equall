@@ -29,8 +29,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   block. In CI, a job that runs `--min-score` on a package without any UI file used to pass and now
   exits `2`: remove the option there.
 - **`unchecked` also lists every file of a scanner that failed outright**, and a file that cannot be
-  read, for example without the permission. Such a file used to be left out without a word. It does
-  not block `--min-score` as long as another file was analysed.
+  read, for example without the permission. Such a file used to be left out without a word. Its
+  `reason` is the new value `read_error`. It does not block `--min-score` as long as another file
+  was analysed, nor `--fail-on`.
 - **A component file without markup does not count as analysed.** Hooks and helpers in `.tsx` files
   give the scanners nothing to check, so a package that only has these gets no score, and
   `--min-score` exits `2` there.
@@ -75,6 +76,11 @@ reads the exit code gets `2` instead of `1` when an option is invalid.
 
 ### Fixed
 
+- **`--no-readability` also applies with `--diff`.** The option was ignored there, so
+  reading-level findings no longer appear with both options. `runDiffScan` accepts
+  `disableScanners`, as `runScan` does.
+- **The diff report counts each file that was not checked once.** It used to count it once per
+  scanner.
 - **`--json` is no longer cut when another program reads it.** Through a pipe, a report over 64 KB
   could stop in the middle, with exit code `0`.
 - **An empty `--min-score` is an error.** `--min-score ""`, as with a CI variable that is not set,
