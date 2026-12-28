@@ -48,6 +48,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   alike.
 - **A JSX or TSX file that cannot be parsed is listed in `unchecked`** for axe-core too, since
   only part of its markup may have been read.
+- **A scan stays inside the scanned folder.** Symbolic links are no longer followed, for files
+  and for folders, and `diagnostics` says how many were met. An include pattern that points
+  outside the folder is an error. `equall ignore` does not add a comment through a link. To
+  check a linked folder, scan it directly.
 
 **Before upgrading**, expect new findings on React projects, and a lower score on some. A consumer
 that tracks issues by fingerprint will see some findings of axe-core in JSX and TSX files, mostly
@@ -87,6 +91,8 @@ its old fingerprint is in `merged_fingerprints`. The lint findings keep their ow
 
 ### Security
 
+- **The CLI and the library no longer resolve optional parser modules from the working directory.**
+  The Astro and Vue parsers now only use the modules installed with them.
 - **An inline lint comment can only turn the accessibility rules on or off, or change their
   severity.** Other ESLint rules named in a `/* eslint … */` comment of the scanned code no longer
   run during a scan, and the options such a comment gives to an accessibility rule are ignored. A
