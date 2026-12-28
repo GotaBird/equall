@@ -1,6 +1,6 @@
 import { execFile } from 'node:child_process'
-import { readFile } from 'node:fs/promises'
-import { join } from 'node:path'
+import { readFile, realpath, stat } from 'node:fs/promises'
+import { dirname, join } from 'node:path'
 import { promisify } from 'node:util'
 import { scanBuffer, foldOccurrences } from './scan.js'
 import { fileTypeForPath, isDefaultExcluded } from './discover.js'
@@ -93,6 +93,30 @@ async function git(cwd: string, args: string[]): Promise<string> {
   return stdout
 }
 
+// Only a repository with its own `.git` is read. Git also accepts a folder that is itself laid out
+// as a repository, and would then compare something else than the project. Checked on what git
+// answers, so it holds for every version of git, whatever its settings.
+async function assertOwnRepository(cwd: string): Promise<void> {
+  let gitDir: string
+  try {
+    gitDir = (await git(cwd, ['rev-parse', '--absolute-git-dir'])).trimEnd()
+  } catch {
+    return // not in a repository: resolving the ref fails the same way, with its own message
+  }
+  // Compared as files, not as paths: letter case and links do not matter.
+  const id = async (path: string) => {
+    const { dev, ino } = await stat(path, { bigint: true })
+    return `${dev}:${ino}`
+  }
+  const repository = await id(gitDir)
+  for (let folder = await realpath(cwd); ; folder = dirname(folder)) {
+    if (await id(folder) === repository) {
+      throw new Error('The scanned folder is inside a git folder that has no .git of its own: nothing was compared.')
+    }
+    if (dirname(folder) === folder) return
+  }
+}
+
 // Resolve a ref to a commit SHA, validating it exists. Throws on anything unsafe
 // or unknown — the base ref is untrusted input.
 async function resolveCommit(cwd: string, ref: string): Promise<string> {
@@ -122,7 +146,7 @@ async function changedFiles(cwd: string, fromSha: string, toSha: string | null):
   // The '.' pathspec limits the diff to the scanned directory (git resolves it against cwd);
   // paths stay relative to the repository root, as annotations need them.
   const range = toSha == null ? [fromSha] : [fromSha, toSha]
-  const out = await git(cwd, ['diff', '--name-status', '--no-renames', '-z', ...range, '--', '.'])
+  const out = await git(cwd, ['diff', '--no-ext-diff', '--no-textconv', '--name-status', '--no-renames', '-z', ...range, '--', '.'])
   const tokens = out.split('\0').filter((t) => t.length > 0)
   const files: ChangedFile[] = []
   for (let i = 0; i + 1 < tokens.length; i += 2) {
@@ -143,13 +167,14 @@ async function showFile(cwd: string, sha: string, path: string): Promise<string 
 
 // Line ranges added at HEAD for one file, from a zero-context diff: `@@ -a,b +c,d @@` adds
 // lines c..c+d-1 (d defaults to 1, d = 0 is a pure deletion). Null when git cannot say.
-// `toSha` null compares with the working tree.
+// `toSha` null compares with the working tree. Git's own format is asked for: a diff program set
+// in the user's configuration would print something else.
 async function addedLines(cwd: string, fromSha: string, toSha: string | null, path: string): Promise<Array<[number, number]> | null> {
   try {
     // `:(top,literal)` — the path is relative to the repository root (as name-status prints
     // it), whatever the working directory, and never read as a glob.
     const range = toSha == null ? [fromSha] : [fromSha, toSha]
-    const out = await git(cwd, ['diff', '-U0', '--no-renames', '--no-color', ...range, '--', `:(top,literal)${path}`])
+    const out = await git(cwd, ['diff', '--no-ext-diff', '--no-textconv', '-U0', '--no-renames', '--no-color', ...range, '--', `:(top,literal)${path}`])
     const ranges: Array<[number, number]> = []
     for (const m of out.matchAll(/^@@ -\d+(?:,\d+)? \+(\d+)(?:,(\d+))? @@/gm)) {
       const start = Number(m[1])
@@ -286,6 +311,7 @@ export async function runDiffScan(options: DiffScanOptions): Promise<DiffScanRes
   if (options.workingTree && options.head !== undefined) {
     throw new Error('A head ref and the working tree cannot both be the head side of the diff.')
   }
+  await assertOwnRepository(cwd)
   const baseSha = await resolveCommit(cwd, options.base)
   const headSha = await resolveCommit(cwd, options.head ?? 'HEAD')
   // A shallow clone has no common ancestor to find: say so instead of failing on git's error.
