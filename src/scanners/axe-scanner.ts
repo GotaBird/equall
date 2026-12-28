@@ -66,7 +66,7 @@ export function activeConsoleFilterUsers(): number {
 // A finding stays COUNTED on component source only when both hold:
 //   - its rule is an element-level naming rule that the static markup can decide, and
 //   - the element carries nothing the static markup cannot see (see isUnverifiableElement).
-// Plain .html is never affected: it is real markup.
+// Plain .html is real markup, so its findings are counted, except for the rules below.
 const COMPONENT_COUNTED_RULES = new Set([
   'image-alt', 'input-image-alt', 'area-alt', 'object-alt', 'svg-img-alt', 'role-img-alt',
   'button-name', 'input-button-name', 'link-name', 'label', 'select-name', 'frame-title',
@@ -74,6 +74,12 @@ const COMPONENT_COUNTED_RULES = new Set([
   'listitem',
 ])
 
+// Rules whose verdict depends on what the page's own stylesheets hide, which are not loaded.
+// Focusable content inside aria-hidden="true" is correct when a stylesheet hides it, as in a
+// closed modal or menu, so the finding is review-only on every file type.
+const STYLESHEET_DEPENDENT_RULES = new Set(['aria-hidden-focus'])
+
+const REVIEW_REASON_STYLESHEET = 'This is a failure only if the content is visible: a stylesheet may hide it, and stylesheets are not loaded. Check the rendered page.'
 const REVIEW_REASON_RULE = 'This rule needs the rendered page; on component source axe only sees a reconstruction of the markup.'
 const REVIEW_REASON_ELEMENT = 'The element depends on props, runtime expressions or a component, which static analysis cannot see.'
 
@@ -327,9 +333,11 @@ export class AxeScanner implements ScannerAdapter {
         const derivedPour = pour ?? (criteria[0] ? pourFromCriterion(criteria[0]) : null)
 
         for (const node of violation.nodes) {
-          const reviewReason = componentSource
-            ? componentReviewReason(violation.id, node, document, unverifiable)
-            : null
+          const reviewReason = STYLESHEET_DEPENDENT_RULES.has(violation.id)
+            ? REVIEW_REASON_STYLESHEET
+            : componentSource
+              ? componentReviewReason(violation.id, node, document, unverifiable)
+              : null
           const location = locate(node)
           issues.push({
             scanner: 'axe-core',
@@ -376,6 +384,9 @@ export class AxeScanner implements ScannerAdapter {
 // from one script compiled once, rather than by evaluating the source string.
 export async function runAxe(dom: JSDOM, runTags: string[]) {
   freezeChildLists(dom)
+  // jsdom has no layout, so nothing is ever at a point. Without this answer, axe's own fallback
+  // throws, and every rule that asks loses its findings.
+  Object.defineProperty(dom.window.Document.prototype, 'elementsFromPoint', { configurable: true, value: () => [] })
   axeScript ??= new Script(axe.source, { filename: 'axe-core.js' })
   axeScript.runInContext(dom.getInternalVMContext())
   const windowAxe = (dom.window as unknown as { axe: typeof axe }).axe
