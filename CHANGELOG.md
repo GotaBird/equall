@@ -19,6 +19,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   still reported, `confidence_flags` is empty, and `diagnostics` gives the reason.
 - **Error messages in `diagnostics` are on one line**, even when the original message has
   several.
+- **axe-core now reads all the markup of a JSX or TSX file.** It used to read only the first
+  `return ( … )`, up to the first closing parenthesis that ends a line or a block. Arrow
+  functions without a `return`, components after a helper, and everything after a handler, a
+  condition or a list could be left out. New findings can appear and the score can go down.
+- **Findings of axe-core in JSX and TSX files have their line**, also when several elements are
+  alike.
+- **A JSX or TSX file that cannot be parsed is listed in `unchecked`** for axe-core too, since
+  only part of its markup may have been read.
 
 ## [0.5.0] - 2026-12-25
 

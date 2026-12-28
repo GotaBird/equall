@@ -1,6 +1,6 @@
 import { ONE_LEVEL_BRACE_EXPR } from './fingerprint.js'
 import { extractVueTemplate } from './vue-template.js'
-import { neutralizeCommentMarkup } from './js-comments.js'
+import { jsxMarkup } from './jsx-markup.js'
 import { delimitedBlocks, firstTemplateContent, replaceBlocks, returnedMarkup } from './markup-scan.js'
 
 // A dynamic attribute value in attribute position: `attrName={ …expr… }`. The `=` is glued
@@ -97,16 +97,13 @@ export function extractHtml(content: string, type: string, options: ExtractOptio
     return neutralize(fallback ? content.slice(...fallback) : '')
   }
 
-  // For JSX/TSX: extract return statement content (simplified)
-  // This is a best-effort extraction — complex JSX may not parse perfectly
   if (type === 'jsx' || type === 'tsx') {
-    // The markup is located on the file as written, then taken from a copy where no
-    // comment can open an element (`// no <img src> here` would otherwise reach the HTML
-    // parser as an <img>). The copy has the same offsets, and where the markup starts and
-    // ends does not depend on it.
+    // Read from the syntax tree (see jsx-markup.ts). A file the parser cannot read falls back
+    // to the first returned markup, and the scan reports it as not fully checked.
+    const markup = jsxMarkup(content, type, mark)
+    if (markup !== null) return neutralize(mapJsxAttributeNames(markup))
     const span = returnedMarkup(content)
-    if (!span) return neutralize('')
-    return neutralize(mapJsxAttributeNames(neutralizeCommentMarkup(content, type).slice(span[0], span[1])))
+    return neutralize(span ? mapJsxAttributeNames(content.slice(...span)) : '')
   }
 
   if (type === 'svelte') {

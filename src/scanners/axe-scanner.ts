@@ -203,15 +203,9 @@ export class AxeScanner implements ScannerAdapter {
     // Only scan files that actually contain renderable HTML.
     const scannableFiles = htmlFiles.filter((f) => {
       if (f.type === 'html') return true
-      // Astro/Svelte are markup-first: the template lives at the top level (no
-      // `return`), so scan as soon as there's a tag. extractHtml strips their
-      // frontmatter/script/style blocks before axe sees the content.
-      if (f.type === 'astro' || f.type === 'svelte') return f.content.includes('<')
-      // JSX/TSX/Vue component files: only those that actually render HTML.
-      return f.content.includes('<') && (
-        f.content.includes('return') ||
-        f.content.includes('<template')
-      )
+      if (f.type === 'vue') return f.content.includes('<template')
+      // Other component files: as soon as there is a tag. extractHtml keeps the markup only.
+      return f.content.includes('<')
     })
 
     const allIssues: EquallIssue[] = []

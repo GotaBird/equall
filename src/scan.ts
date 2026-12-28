@@ -11,6 +11,7 @@ import { errorText } from './utils/error-text.js'
 import { trimCommentEnd } from './utils/text-trim.js'
 import { isDocumentUnit } from './utils/html-extract.js'
 import { clearVueTemplateCache, vueTemplateParseFailed, vueRawTextSwallow } from './utils/vue-template.js'
+import { clearJsxMarkupCache, jsxMarkup } from './utils/jsx-markup.js'
 import { partitionPageLevelIssues, summarizeReclassified } from './rules/page-level.js'
 import { mergeCrossEngineDuplicates } from './rules/equivalence.js'
 import { detectRoutes, type RouteDetection } from './routes.js'
@@ -184,6 +185,16 @@ export async function runScan(options: RunScanOptions = {}): Promise<ScanResult>
     }
   }
 
+  // Same for JSX files: the fallback only sees the first returned markup.
+  for (const file of files) {
+    if ((file.type !== 'jsx' && file.type !== 'tsx') || !file.content.includes('<') || jsxMarkup(file.content, file.type) !== null) continue
+    for (const { name } of scannersUsed) {
+      // The lint scanner reports its own parse errors.
+      if (name !== 'eslint-jsx-a11y') unchecked.push({ scanner: name, file_path: file.path, reason: 'parse_error' })
+    }
+    diagnostics.push(`[jsx] ${file.path}: the file could not be parsed; it was read with a fallback that may miss part of the markup`)
+  }
+
   // 5. Merge cross-engine duplicates (rule-equivalence table, conservative 1:1 —
   // see rules/equivalence.ts), then deduplicate within engines (same file + same
   // rule + same line = one issue). Both run before fingerprinting, so surviving
@@ -280,6 +291,7 @@ export async function runScan(options: RunScanOptions = {}): Promise<ScanResult>
 
   // Parsed Vue templates are only shared within one scan: a long-lived host keeps none.
   clearVueTemplateCache()
+  clearJsxMarkupCache()
 
   return result
 }
