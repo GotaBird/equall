@@ -7,7 +7,7 @@ import { computeCoverage, honestTestedCriteria } from './coverage.js'
 import { computeConformance } from './conformance/index.js'
 import { computeConfidenceFlags } from './confidence/index.js'
 import { getCriteriaForStandardLevel } from './wcag-catalog.js'
-import { fingerprint } from './utils/fingerprint.js'
+import { identified } from './utils/fingerprint.js'
 import { errorText } from './utils/error-text.js'
 import { trimCommentEnd } from './utils/text-trim.js'
 import { isDocumentUnit } from './utils/html-extract.js'
@@ -286,7 +286,7 @@ async function scan(options: RunScanOptions): Promise<ScanResult> {
   // 9. Attach stable fingerprints — identity for diff-aware scanning.
   // Metadata only: does not affect scoring (computed above from `active`).
   const withFingerprint = (list: EquallIssue[]): EquallIssue[] =>
-    list.map((issue) => ({ ...issue, fingerprint: fingerprint(issue) }))
+    list.map(identified)
 
   // Include ignored issues in output for transparency, update count
   // Each group in a stable order (file, position, rule, identity), so the same code always

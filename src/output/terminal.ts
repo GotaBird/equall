@@ -29,6 +29,8 @@ const BP_HINTS: Record<string, string> = {
   'landmark-contentinfo-is-top-level': 'Contentinfo landmarks should not be nested',
   'skip-link': 'Skip links let keyboard users jump past repeated content',
   'jsx-a11y/no-redundant-roles': "The role repeats the element's implicit role: unnecessary, remove it",
+  'jsx-a11y/no-autofocus': 'Moving the focus on load can make screen reader users miss what comes before',
+  'jsx-a11y/prefer-tag-over-role': 'An HTML element with this role exists: prefer it when it fits',
 }
 
 
