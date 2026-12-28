@@ -3,6 +3,7 @@ import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { promisify } from 'node:util'
 import { scanBuffer, foldOccurrences } from './scan.js'
+import { getAvailableScanners } from './scanners/index.js'
 import { fileTypeForPath, isDefaultExcluded } from './discover.js'
 import { isBeyondTarget } from './scoring/score.js'
 import { isInTree } from './utils/tree-files.js'
@@ -162,12 +163,15 @@ async function addedLines(cwd: string, fromSha: string, toSha: string | null, pa
   }
 }
 
+const UNREAD = Symbol('unread')
+
 // Where the head side of the diff comes from: a commit (default) or the working tree.
 // Same contract for both: the changed files (paths relative to the repository root), the
-// content of one of them on the head side (null when unreadable), and its added lines.
+// content of one of them on the head side (null when there is no text to scan, UNREAD when the
+// file is there and cannot be read), and its added lines.
 interface HeadSource {
   changed(mergeBase: string): Promise<ChangedFile[]>
-  read(path: string): Promise<string | null>
+  read(path: string): Promise<string | null | typeof UNREAD>
   added(mergeBase: string, path: string): Promise<Array<[number, number]> | null>
 }
 
@@ -196,8 +200,10 @@ async function workingTreeHead(cwd: string): Promise<HeadSource> {
       let content: string
       try {
         content = await readFile(join(root, path), 'utf-8')
-      } catch {
-        return null // a directory (submodule), a broken link, or removed since the listing
+      } catch (error) {
+        // A directory (submodule), or a file removed since the listing: nothing to scan.
+        const gone = ['EISDIR', 'ENOENT', 'ENOTDIR'].includes((error as NodeJS.ErrnoException).code ?? '')
+        return gone ? null : UNREAD
       }
       // A NUL byte means binary content under a markup extension: not statically testable.
       return content.includes('\0') ? null : content
@@ -335,6 +341,13 @@ export async function runDiffScan(options: DiffScanOptions): Promise<DiffScanRes
     }
 
     const headContent = await head.read(file.path)
+    if (headContent === UNREAD) {
+      const type = fileTypeForPath(file.path)
+      for (const scanner of await getAvailableScanners()) {
+        if (scanner.fileTypes.includes(type)) unchecked.push({ scanner: scanner.name, file_path: file.path, reason: 'read_error' })
+      }
+      continue
+    }
     if (headContent == null) {
       // Present in the name-status diff but unreadable at HEAD (e.g. submodule) — be honest.
       notTestable.push(file.path)

@@ -243,11 +243,17 @@ export function printResult(raw: ScanResult, options: PrintOptions = {}): void {
   // Next to the score: what it does not cover.
   const partial = countNotFullyChecked(raw.unchecked)
   if (partial > 0) {
-    console.log(`  ${YELLOW}${partial} of ${result.summary.files_scanned} ${result.summary.files_scanned === 1 ? 'file' : 'files'} could not be fully checked: findings may be missing from the score and from the verdicts.${RESET}`)
+    console.log(`  ${YELLOW}${partial} of ${result.summary.files_scanned} ${result.summary.files_scanned === 1 ? 'file' : 'files'} could not be fully checked${unreadText(result)}: findings may be missing from the score and from the verdicts.${RESET}`)
   }
   console.log(`  ${verdict.failing > 0 ? RED : GRAY}${verdict.line}${RESET}`)
   console.log()
   printSupportSummary(result, target, options)
+}
+
+// How many of them could not be read at all.
+function unreadText(result: ScanResult): string {
+  const unread = new Set((result.unchecked ?? []).filter((u) => u.reason === 'read_error').map((u) => u.file_path)).size
+  return unread > 0 ? ` (${unread} could not be read)` : ''
 }
 
 function printSummary(result: ScanResult, parts: ReportIssues, options: PrintOptions): void {

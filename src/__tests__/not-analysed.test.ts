@@ -218,7 +218,7 @@ describe.skipIf(process.platform === 'win32' || process.getuid?.() === 0)('a fil
 
   it('is listed, and nothing passes when it is the only one', async () => {
     const r = await runScan({ path: dir })
-    expect(r.unchecked).toContainEqual({ scanner: 'axe-core', file_path: 'locked.html', reason: 'analysis_error' })
+    expect(r.unchecked).toContainEqual({ scanner: 'axe-core', file_path: 'locked.html', reason: 'read_error' })
     expect(r.diagnostics).toContain('[discovery] locked.html could not be read and was not checked (EACCES)')
     expect(r.summary).toMatchObject({ files_scanned: 1, files_analysed: 0 })
     expect(passed(r)).toEqual([])
@@ -232,6 +232,28 @@ describe.skipIf(process.platform === 'win32' || process.getuid?.() === 0)('a fil
     expect(countNotFullyChecked(r.unchecked)).toBe(1)
     expect(r.summary).toMatchObject({ files_scanned: 2, files_analysed: 1 })
     expect(r.scanner_failures).toEqual([])
+  })
+
+  it('is not a crash of the scanner that also met a file it cannot parse', () => {
+    expect(failureText({ scanner_failures: ['a'], unchecked: [{ scanner: 'a', file_path: 'x', reason: 'parse_error' }, { scanner: 'a', file_path: 'y', reason: 'read_error' }] }))
+      .toBe('a could not parse 1 file and read no other markup')
+  })
+
+  it('is listed as not checked when it is part of a change, and does not block', async () => {
+    const repo = mkdtempSync(join(tmpdir(), 'equall-unread-'))
+    const git = (...args: string[]) => execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', '-c', 'commit.gpgsign=false', ...args], { cwd: repo })
+    try {
+      git('init', '-q')
+      git('commit', '-q', '--allow-empty', '-m', 'start')
+      writeFileSync(join(repo, 'locked.html'), '<img src="a.png">', { mode: 0 })
+      const r = await runDiffScan({ base: 'HEAD', cwd: repo, workingTree: true })
+      expect(r.unchecked).toContainEqual({ scanner: 'axe-core', file_path: 'locked.html', reason: 'read_error' })
+      expect(r.not_testable).toEqual([])
+      expect(computeDiffExitCode(r, 'minor')).toBe(0)
+      expect(formatStepSummary(r, 'main', 'minor')).toContain('1 changed file(s) could not be fully checked')
+    } finally {
+      rmSync(repo, { recursive: true, force: true })
+    }
   })
 
   // The gate does not depend on which other files there are, as long as one was analysed.
