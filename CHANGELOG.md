@@ -9,6 +9,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **A scanner that failed on every file no longer leaves a criterion marked as supported.** When two
+  scanners cover a criterion and one of them could read none of its files, the criterion now reads
+  `Not evaluated`, as it already did when that scanner missed only some files. Fewer criteria can read
+  `Supports (automated)`, and `summary.criteria_tested` can be shorter. The score,
+  `conformance_level`, findings and their fingerprints do not change.
 - **`--diff` always reads the repository of the scanned folder.** Git variables set by a shell, a hook
   or a CI job, and the diff settings of the user, no longer change what is compared. When git reads
   another folder, or cannot read a changed file, the command exits `2` instead of comparing less.
