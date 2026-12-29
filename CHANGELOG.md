@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- **`--diff` always reads the repository of the scanned folder.** Git variables set by a shell, a hook
+  or a CI job, and the diff settings of the user, no longer change what is compared. When git reads
+  another folder, or cannot read a changed file, the command exits `2` instead of comparing less.
+
 ## [0.6.0] - 2026-12-29
 
 axe-core now reads all the markup of JSX and TSX files, and the report lists the files that could

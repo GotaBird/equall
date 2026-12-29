@@ -265,6 +265,19 @@ describe('scan --diff --working-tree (integration)', () => {
     expect(committed.summary.files_changed).toBe(0)
   }, 60_000)
 
+  it('exits 2 when git cannot say which repository it reads', () => {
+    const site = join(dir, 'site')
+    git('init', '-q', '--bare', 'site')
+    git('config', '--file', 'site/config', 'core.repositoryformatversion', '99')
+    writeFileSync(join(site, 'index.html'), page('<img src="new.png">'))
+    for (const form of [[], ['--working-tree']]) {
+      const r = cli(['scan', site, '--diff', 'main', '--fail-on', 'minor', ...form], dir)
+      expect(r.code, r.out).toBe(2)
+      expect(r.err).toContain('Cannot resolve git ref: main')
+    }
+    rmSync(site, { recursive: true })
+  }, 60_000)
+
   it('exits 2 when --working-tree comes without --diff', () => {
     const r = cli(['scan', '.', '--working-tree'], dir)
     expect(r.code).toBe(2)

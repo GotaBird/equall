@@ -6,6 +6,7 @@ import { scanBuffer, foldOccurrences } from './scan.js'
 import { getAvailableScanners } from './scanners/index.js'
 import { fileTypeForPath, isDefaultExcluded } from './discover.js'
 import { isBeyondTarget } from './scoring/score.js'
+import { gitEnvironment } from './utils/git-env.js'
 import { gitProgram } from './utils/git-path.js'
 import { isInTree } from './utils/tree-files.js'
 import type { EquallIssue, UncheckedFile, WcagLevel } from './types.js'
@@ -87,9 +88,16 @@ function assertSafeRef(ref: string): void {
   }
 }
 
+// Same settings for every call: no pager, no file monitor, no hook, and only the environment git needs.
+const GIT_SETTINGS = ['--no-pager', '-c', 'core.fsmonitor=false', '-c', 'core.hooksPath=/dev/null']
+
+// Git's own output format, whatever the user's configuration asks for.
+const DIFF = ['diff', '--no-ext-diff', '--no-textconv', '--no-renames', '--no-relative']
+
 async function git(cwd: string, args: string[]): Promise<string> {
-  const { stdout } = await execFileAsync(gitProgram(), args, {
+  const { stdout } = await execFileAsync(gitProgram(), [...GIT_SETTINGS, ...args], {
     cwd,
+    env: gitEnvironment(),
     maxBuffer: 64 * 1024 * 1024,
     windowsHide: true,
   })
@@ -116,7 +124,21 @@ async function assertOwnRepository(cwd: string): Promise<void> {
     if (await id(folder) === repository) {
       throw new Error('The scanned folder is inside a git folder that has no .git of its own: nothing was compared.')
     }
-    if (dirname(folder) === folder) return
+    if (dirname(folder) === folder) break
+  }
+  // The configuration of a repository can name another folder as its files.
+  let top: string
+  try {
+    top = (await git(cwd, ['rev-parse', '--show-toplevel'])).trimEnd()
+  } catch {
+    return // a repository without files of its own: only its commits can be compared
+  }
+  const files = await id(top).catch(() => null)
+  for (let folder = await realpath(cwd); ; folder = dirname(folder)) {
+    if (await id(folder) === files) return
+    if (dirname(folder) === folder) {
+      throw new Error('The git configuration places the files of this repository in another folder: nothing was compared.')
+    }
   }
 }
 
@@ -149,7 +171,7 @@ async function changedFiles(cwd: string, fromSha: string, toSha: string | null):
   // The '.' pathspec limits the diff to the scanned directory (git resolves it against cwd);
   // paths stay relative to the repository root, as annotations need them.
   const range = toSha == null ? [fromSha] : [fromSha, toSha]
-  const out = await git(cwd, ['diff', '--no-ext-diff', '--no-textconv', '--name-status', '--no-renames', '-z', ...range, '--', '.'])
+  const out = await git(cwd, [...DIFF, '--name-status', '-z', ...range, '--', '.'])
   const tokens = out.split('\0').filter((t) => t.length > 0)
   const files: ChangedFile[] = []
   for (let i = 0; i + 1 < tokens.length; i += 2) {
@@ -158,13 +180,18 @@ async function changedFiles(cwd: string, fromSha: string, toSha: string | null):
   return files
 }
 
-// Read a file's content at a given commit. Returns null if it does not exist there
-// (a newly added file has no base version → all its violations are new).
+// Read a file's content at a given commit. Returns null when there is no text to read there: no
+// such file, a submodule, or a file over git()'s size limit. A file that is there and that git
+// cannot read (a partial clone that cannot reach its remote) is an error: the comparison would
+// be made without it.
 async function showFile(cwd: string, sha: string, path: string): Promise<string | null> {
   try {
     return await git(cwd, ['show', `${sha}:${path}`])
-  } catch {
-    return null
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER') return null
+    const entry = await git(cwd, ['ls-tree', '--full-tree', '-z', sha, '--', path])
+    if (!/^\d+ blob /.test(entry)) return null
+    throw new Error(`git could not read ${path} at ${sha.slice(0, 12)}: nothing was compared.`)
   }
 }
 
@@ -177,7 +204,7 @@ async function addedLines(cwd: string, fromSha: string, toSha: string | null, pa
     // `:(top,literal)` — the path is relative to the repository root (as name-status prints
     // it), whatever the working directory, and never read as a glob.
     const range = toSha == null ? [fromSha] : [fromSha, toSha]
-    const out = await git(cwd, ['diff', '--no-ext-diff', '--no-textconv', '-U0', '--no-renames', '--no-color', ...range, '--', `:(top,literal)${path}`])
+    const out = await git(cwd, [...DIFF, '-U0', '--inter-hunk-context=0', '--no-color', ...range, '--', `:(top,literal)${path}`])
     const ranges: Array<[number, number]> = []
     for (const m of out.matchAll(/^@@ -\d+(?:,\d+)? \+(\d+)(?:,(\d+))? @@/gm)) {
       const start = Number(m[1])
