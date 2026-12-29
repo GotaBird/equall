@@ -1,5 +1,5 @@
 import { execFile } from 'node:child_process'
-import { readFile, realpath, stat } from 'node:fs/promises'
+import { lstat, readFile, realpath, stat } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import { promisify } from 'node:util'
 import { scanBuffer, foldOccurrences } from './scan.js'
@@ -88,11 +88,20 @@ function assertSafeRef(ref: string): void {
   }
 }
 
-// Same settings for every call: no pager, no file monitor, no hook, and only the environment git needs.
-const GIT_SETTINGS = ['--no-pager', '-c', 'core.fsmonitor=false', '-c', 'core.hooksPath=/dev/null']
+// Same settings for every call: no pager, no file monitor, the commits as they were recorded, and
+// only the environment git needs. Reading the working tree can update the index, so the hook of that
+// event is turned off too, in the hooks folder and in the configuration.
+// Filters (`filter.<name>.clean`) still apply to the working tree, as in any git command.
+const GIT_SETTINGS = [
+  '--no-pager', '--no-replace-objects', '-c', 'core.fsmonitor=false',
+  '-c', 'core.hooksPath=/dev/null', '-c', 'hook.post-index-change.enabled=false',
+]
 
-// Git's own output format, whatever the user's configuration asks for.
-const DIFF = ['diff', '--no-ext-diff', '--no-textconv', '--no-renames', '--no-relative']
+// Git's own output, whatever the user's configuration asks for.
+const DIFF = [
+  'diff', '--no-ext-diff', '--no-textconv', '--no-renames', '--no-relative',
+  '--diff-algorithm=myers', '--indent-heuristic', '-O/dev/null',
+]
 
 async function git(cwd: string, args: string[]): Promise<string> {
   const { stdout } = await execFileAsync(gitProgram(), [...GIT_SETTINGS, ...args], {
@@ -104,15 +113,24 @@ async function git(cwd: string, args: string[]): Promise<string> {
   return stdout
 }
 
+// The path git answers with, which can itself end in a space.
+async function gitPath(cwd: string, what: string): Promise<string> {
+  return (await git(cwd, ['rev-parse', what])).replace(/\r?\n$/, '')
+}
+
 // Only a repository with its own `.git` is read. Git also accepts a folder that is itself laid out
 // as a repository, and would then compare something else than the project. Checked on what git
 // answers, so it holds for every version of git, whatever its settings.
 async function assertOwnRepository(cwd: string): Promise<void> {
   let gitDir: string
   try {
-    gitDir = (await git(cwd, ['rev-parse', '--absolute-git-dir'])).trimEnd()
-  } catch {
-    return // not in a repository: resolving the ref fails the same way, with its own message
+    gitDir = await gitPath(cwd, '--absolute-git-dir')
+  } catch (error) {
+    const reason = ((error as { stderr?: string }).stderr ?? '').split('\n')[0].trim()
+    throw new Error(
+      `git cannot read a repository in this folder${reason ? ` (${reason})` : ''}: nothing was compared. ` +
+        'Git variables such as GIT_DIR or GIT_CONFIG_COUNT are not used: put settings such as safe.directory in a git configuration file.',
+    )
   }
   // Compared as files, not as paths: letter case and links do not matter.
   const id = async (path: string) => {
@@ -120,25 +138,23 @@ async function assertOwnRepository(cwd: string): Promise<void> {
     return `${dev}:${ino}`
   }
   const repository = await id(gitDir)
+  let project: string | undefined // the nearest folder that has a .git
   for (let folder = await realpath(cwd); ; folder = dirname(folder)) {
     if (await id(folder) === repository) {
       throw new Error('The scanned folder is inside a git folder that has no .git of its own: nothing was compared.')
     }
+    if (project === undefined && await lstat(join(folder, '.git')).then(() => true, () => false)) project = folder
     if (dirname(folder) === folder) break
   }
   // The configuration of a repository can name another folder as its files.
   let top: string
   try {
-    top = (await git(cwd, ['rev-parse', '--show-toplevel'])).trimEnd()
+    top = await gitPath(cwd, '--show-toplevel')
   } catch {
     return // a repository without files of its own: only its commits can be compared
   }
-  const files = await id(top).catch(() => null)
-  for (let folder = await realpath(cwd); ; folder = dirname(folder)) {
-    if (await id(folder) === files) return
-    if (dirname(folder) === folder) {
-      throw new Error('The git configuration places the files of this repository in another folder: nothing was compared.')
-    }
+  if (project === undefined || await id(project) !== await id(top).catch(() => null)) {
+    throw new Error('The git configuration places the files of this repository in another folder: nothing was compared.')
   }
 }
 
@@ -204,7 +220,7 @@ async function addedLines(cwd: string, fromSha: string, toSha: string | null, pa
     // `:(top,literal)` — the path is relative to the repository root (as name-status prints
     // it), whatever the working directory, and never read as a glob.
     const range = toSha == null ? [fromSha] : [fromSha, toSha]
-    const out = await git(cwd, [...DIFF, '-U0', '--inter-hunk-context=0', '--no-color', ...range, '--', `:(top,literal)${path}`])
+    const out = await git(cwd, [...DIFF, '-U0', '--inter-hunk-context=0', '--no-color', '--text', ...range, '--', `:(top,literal)${path}`])
     const ranges: Array<[number, number]> = []
     for (const m of out.matchAll(/^@@ -\d+(?:,\d+)? \+(\d+)(?:,(\d+))? @@/gm)) {
       const start = Number(m[1])
@@ -240,7 +256,7 @@ function commitHead(cwd: string, headSha: string): HeadSource {
 // The working tree against the merge-base: `git diff <merge-base>` covers staged and unstaged
 // edits and deletions; untracked files that .gitignore does not exclude are added files.
 async function workingTreeHead(cwd: string): Promise<HeadSource> {
-  const root = (await git(cwd, ['rev-parse', '--show-toplevel'])).trim()
+  const root = await gitPath(cwd, '--show-toplevel')
   return {
     changed: async (mergeBase) => {
       const tracked = await changedFiles(cwd, mergeBase, null)

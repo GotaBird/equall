@@ -273,7 +273,7 @@ describe('scan --diff --working-tree (integration)', () => {
     for (const form of [[], ['--working-tree']]) {
       const r = cli(['scan', site, '--diff', 'main', '--fail-on', 'minor', ...form], dir)
       expect(r.code, r.out).toBe(2)
-      expect(r.err).toContain('Cannot resolve git ref: main')
+      expect(r.err).toContain('git cannot read a repository in this folder')
     }
     rmSync(site, { recursive: true })
   }, 60_000)

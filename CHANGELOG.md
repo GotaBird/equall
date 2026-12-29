@@ -12,6 +12,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **`--diff` always reads the repository of the scanned folder.** Git variables set by a shell, a hook
   or a CI job, and the diff settings of the user, no longer change what is compared. When git reads
   another folder, or cannot read a changed file, the command exits `2` instead of comparing less.
+- **Git settings passed only through variables are no longer read by `--diff`.** A CI job that sets
+  `safe.directory` with `GIT_CONFIG_COUNT` or `GIT_CONFIG_GLOBAL`, or that points to the repository with
+  `GIT_DIR`, now exits `2` with a message that says so. Put the setting in a git configuration file, for
+  example with `git config --global`, and scan a folder of the repository.
 
 ## [0.6.0] - 2026-12-29
 

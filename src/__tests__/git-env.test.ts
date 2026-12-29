@@ -3,7 +3,7 @@ import { gitEnvironment } from '../utils/git-env.js'
 
 describe('gitEnvironment', () => {
   it('keeps what git needs to run, to find the user configuration and to reach a remote', () => {
-    const env = { PATH: '/usr/bin', HOME: '/home/me', SSH_AUTH_SOCK: '/run/agent', https_proxy: 'http://proxy', GIT_CEILING_DIRECTORIES: '/home' }
+    const env = { PATH: '/usr/bin', HOME: '/home/me', SSH_AUTH_SOCK: '/run/agent', https_proxy: 'http://proxy', GIT_CEILING_DIRECTORIES: '/home', GIT_NO_LAZY_FETCH: '1', GIT_ALLOW_PROTOCOL: 'https', GIT_PROTOCOL_FROM_USER: '0' }
     expect(gitEnvironment(env)).toEqual(env)
   })
 

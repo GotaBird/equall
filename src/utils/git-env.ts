@@ -12,6 +12,8 @@ const KEPT = [
   'APPDATA', 'LOCALAPPDATA', 'PROGRAMDATA', 'ALLUSERSPROFILE', 'PROGRAMFILES', 'PROGRAMFILES(X86)', 'MSYSTEM',
   // How far up git looks for the repository. They do not name one.
   'GIT_CEILING_DIRECTORIES', 'GIT_DISCOVERY_ACROSS_FILESYSTEM',
+  // What git must not do. They can only refuse.
+  'GIT_NO_LAZY_FETCH', 'GIT_ALLOW_PROTOCOL', 'GIT_PROTOCOL_FROM_USER',
   // How to reach the remote: a partial clone downloads a missing file when it is read.
   'SSH_AUTH_SOCK', 'SSH_AGENT_PID', 'SSH_ASKPASS', 'GIT_ASKPASS', 'GIT_TERMINAL_PROMPT',
   'GIT_SSH', 'GIT_SSH_COMMAND', 'GIT_SSH_VARIANT', 'GIT_SSL_CAINFO', 'GIT_SSL_CAPATH', 'SSL_CERT_FILE', 'SSL_CERT_DIR',
