@@ -110,7 +110,8 @@ equall scan . --diff main --working-tree
 `--working-tree` compares `<base>` with the files on disk instead of the last commit:
 modified and staged files are read as they are, untracked files count as added (files
 `.gitignore` excludes are skipped), deleted files are ignored. The JSON result carries
-`"working_tree": true`. `--fail-on` and the exit codes work the same way.
+`"working_tree": true`. `--fail-on` and the exit codes work the same way. Git filters set in your
+configuration apply first, as in `git diff`: a change that a filter removes is not reported.
 
 Exit codes: `0` no new violation at the threshold, `1` the change introduced one, `2` the check
 could not run or be completed (invalid option, base not found, shallow clone, a scanner that

@@ -1,7 +1,7 @@
-import { describe, it, expect, beforeEach, afterEach } from 'vitest'
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
-import { access, cp, mkdtemp, mkdir, writeFile, rm, appendFile } from 'node:fs/promises'
+import { access, chmod, cp, mkdtemp, mkdir, writeFile, rm, appendFile, utimes } from 'node:fs/promises'
 import { join, dirname } from 'node:path'
 import { tmpdir } from 'node:os'
 import { runDiffScan, formatDiffGuardrail } from '../diff-scan.js'
@@ -456,5 +456,160 @@ describe('runDiffScan — which repository is read', () => {
     await writeFile(join(dir, '.git', 'info', 'attributes'), '*.jsx diff=words\n')
     expect((await runDiffScan({ base: 'start', cwd: dir })).new_issues.map((i) => i.line)).toEqual([3])
     await expect(access(join(dir, 'started'))).rejects.toThrow()
+  })
+
+  // Set by the caller's shell, a hook or a CI job: the scanned folder still decides.
+  it.each([false, true])('reads the repository of the scanned folder, whatever the environment says (working tree: %s)', async (workingTree) => {
+    await write('site/a.html', cleanDoc(BROKEN))
+    await commit('change')
+    const expected = await runDiffScan({ base: 'start', cwd: dir, workingTree })
+    const other = await mkdtemp(join(tmpdir(), 'equall-other-'))
+    await execFileAsync('git', ['init', '-q'], { cwd: other })
+    const log = join(other, 'started')
+    vi.stubEnv('GIT_DIR', join(other, '.git'))
+    vi.stubEnv('GIT_WORK_TREE', other)
+    vi.stubEnv('GIT_INDEX_FILE', join(other, 'index'))
+    vi.stubEnv('GIT_OBJECT_DIRECTORY', join(other, '.git', 'objects'))
+    vi.stubEnv('GIT_EXTERNAL_DIFF', `touch '${log}' #`)
+    vi.stubEnv('GIT_CONFIG_COUNT', '1')
+    vi.stubEnv('GIT_CONFIG_KEY_0', 'core.fsmonitor')
+    vi.stubEnv('GIT_CONFIG_VALUE_0', `touch '${log}' #`)
+    try {
+      expect(await runDiffScan({ base: 'start', cwd: dir, workingTree })).toEqual(expected)
+      await expect(access(log)).rejects.toThrow()
+    } finally {
+      vi.unstubAllEnvs()
+      await rm(other, { recursive: true, force: true })
+    }
+  })
+
+  it('does not start the file monitor of the git configuration', async () => {
+    await write('site/a.html', cleanDoc(BROKEN))
+    await run(['config', 'core.fsmonitor', 'touch started #'])
+    const result = await runDiffScan({ base: 'start', cwd: dir, workingTree: true })
+    expect(result.new_issues.map((i) => i.file_path)).toContain('site/a.html')
+    await expect(access(join(dir, 'started'))).rejects.toThrow()
+  })
+
+  it.each(['folder', 'configuration'])('does not start a hook of the index (from the hooks %s)', async (from) => {
+    if (from === 'folder') {
+      await write('hooks/post-index-change', '#!/bin/sh\ntouch started\n')
+      await chmod(join(dir, 'hooks', 'post-index-change'), 0o755)
+      await run(['config', 'core.hooksPath', join(dir, 'hooks')])
+    } else {
+      await run(['config', 'hook.mine.event', 'post-index-change'])
+      await run(['config', 'hook.mine.command', 'touch started'])
+    }
+    await utimes(join(dir, 'site', 'a.html'), 1, 1)
+    await runDiffScan({ base: 'start', cwd: dir, workingTree: true })
+    await expect(access(join(dir, 'started'))).rejects.toThrow()
+  })
+
+  it.each([false, true])('gives the same result whatever the diff settings of the user (working tree: %s)', async (workingTree) => {
+    await write('site/a.html', cleanDoc(`${BROKEN}\n<p>1</p>\n<p>2</p>`))
+    await commit('one')
+    await run(['tag', 'one'])
+    await write('site/a.html', cleanDoc(`<p>0</p>\n${BROKEN}\n<p>1</p>\n${BROKEN}\n<p>2</p>`))
+    await commit('two')
+    const options = { base: 'one', cwd: join(dir, 'site'), workingTree }
+    const expected = await runDiffScan(options)
+    expect(expected.new_issues.map((i) => i.file_path)).toEqual(['site/a.html'])
+    await run(['config', 'diff.relative', 'true'])
+    await run(['config', 'diff.interHunkContext', '9'])
+    expect(await runDiffScan(options)).toEqual(expected)
+  })
+
+  it.each(['../..', '../site', tmpdir()])('compares nothing when the configuration names another folder (%s)', async (folder) => {
+    await write('site/a.html', cleanDoc(BROKEN))
+    await commit('change')
+    await run(['config', 'core.worktree', '..']) // the project itself
+    expect((await runDiffScan({ base: 'start', cwd: dir })).new_issues).toHaveLength(1)
+    await run(['config', 'core.worktree', folder])
+    for (const workingTree of [false, true]) for (const cwd of [dir, join(dir, 'site')]) {
+      await expect(runDiffScan({ base: 'start', cwd, workingTree })).rejects.toThrow('in another folder: nothing was compared')
+    }
+  })
+
+  it('reads a repository whose folder name ends in a space', async () => {
+    await write('site/a.html', cleanDoc(BROKEN))
+    await commit('change')
+    await run(['clone', '-q', '.', 'copy '])
+    for (const workingTree of [false, true]) {
+      expect((await runDiffScan({ base: 'HEAD~1', cwd: join(dir, 'copy '), workingTree })).new_issues).toHaveLength(1)
+    }
+  })
+
+  it('reads the commits as they were recorded', async () => {
+    await write('clean.html', cleanDoc(''))
+    await write('site/a.html', cleanDoc(BROKEN))
+    await commit('change')
+    await run(['replace', 'HEAD:site/a.html', 'HEAD:clean.html'])
+    expect((await runDiffScan({ base: 'start', cwd: dir })).new_issues.map((i) => i.file_path)).toEqual(['site/a.html'])
+  })
+
+  // One added image among others: which line is reported as new depends on how git cuts the diff.
+  const IMG = '<img src="a.png" />'
+  const EDIT = [[IMG, '', IMG, '<p>2</p>', '<p>1</p>'], [IMG, '', IMG, IMG, '<p>2</p>', '<p>2</p>']]
+  it.each([
+    ['diff.algorithm', 'histogram', EDIT],
+    ['diff.indentHeuristic', 'false', [['<p>1</p>', '<p>1</p>', '', IMG, IMG, '<p>1</p>', ''], ['<p>1</p>', '<p>1</p>', '', IMG, IMG, IMG, '<p>1</p>', '<p>2</p>', '']]],
+    ['diff.orderFile', 'missing', EDIT],
+    ['color.ui', 'always', EDIT],
+    ['attributes', '*.jsx -diff', EDIT],
+  ])('reports the same line with %s = %s', async (setting, value, [before, after]) => {
+    const source = (lines: string[]) => ['export const A = () => <main>', ...lines, '</main>', ''].join('\n')
+    await write('site/A.jsx', source(before))
+    await commit('one')
+    await write('site/A.jsx', source(after))
+    await commit('two')
+    const expected = await runDiffScan({ base: 'HEAD~1', cwd: dir })
+    expect(expected.new_issues.map((i) => typeof i.line)).toEqual(['number'])
+    if (setting === 'attributes') await writeFile(join(dir, '.git', 'info', 'attributes'), `${value}\n`)
+    else await run(['config', setting, value])
+    expect(await runDiffScan({ base: 'HEAD~1', cwd: dir })).toEqual(expected)
+  })
+
+  it('counts a moved file as new', async () => {
+    await write('site/a.html', cleanDoc(BROKEN))
+    await commit('one')
+    await run(['mv', 'site/a.html', 'site/b.html'])
+    await commit('two')
+    expect((await runDiffScan({ base: 'HEAD~1', cwd: dir })).new_issues.map((i) => i.file_path)).toEqual(['site/b.html'])
+  })
+
+  it('lists a submodule and a file too large to read as not testable', async () => {
+    await run(['update-index', '--add', '--cacheinfo', '160000,1234567890123456789012345678901234567890,site/module.html'])
+    await run(['commit', '-q', '-m', 'module'])
+    await write('site/large.html', ' '.repeat(64 * 1024 * 1024 + 1))
+    await run(['add', 'site/large.html'])
+    await run(['commit', '-q', '-m', 'large'])
+    expect((await runDiffScan({ base: 'start', cwd: dir })).not_testable).toEqual(['site/large.html', 'site/module.html'])
+  }, 60_000)
+
+  it.each([false, true])('compares nothing when git cannot say which repository it reads (working tree: %s)', async (workingTree) => {
+    await layOut('site')
+    await appendFile(join(dir, 'site', 'config'), '[core]\n\trepositoryformatversion = 99\n')
+    await expect(runDiffScan({ base: 'start', cwd: join(dir, 'site'), workingTree })).rejects.toThrow('git cannot read a repository in this folder')
+  })
+
+  it('says that git variables are not used when there is no repository in the folder', async () => {
+    const outside = await mkdtemp(join(tmpdir(), 'equall-outside-'))
+    vi.stubEnv('GIT_DIR', join(dir, '.git'))
+    vi.stubEnv('GIT_WORK_TREE', dir)
+    try {
+      await expect(runDiffScan({ base: 'start', cwd: outside })).rejects.toThrow(/nothing was compared.*GIT_DIR.*safe\.directory/)
+    } finally {
+      vi.unstubAllEnvs()
+      await rm(outside, { recursive: true, force: true })
+    }
+  })
+
+  it('compares nothing when git cannot read a changed file', async () => {
+    await write('site/a.html', cleanDoc(BROKEN))
+    await commit('change')
+    const { stdout } = await execFileAsync('git', ['rev-parse', 'HEAD:site/a.html'], { cwd: dir })
+    const id = stdout.trim()
+    await rm(join(dir, '.git', 'objects', id.slice(0, 2), id.slice(2)), { force: true })
+    await expect(runDiffScan({ base: 'start', cwd: dir })).rejects.toThrow('git could not read site/a.html')
   })
 })
