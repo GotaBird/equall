@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- **A scanner that failed on every file no longer leaves a criterion marked as supported.** When two
+  scanners cover a criterion and one of them could read none of its files, the criterion now reads
+  `Not evaluated`, as it already did when that scanner missed only some files. Fewer criteria can read
+  `Supports (automated)`, and `conformance_level` can read `None` instead of `AA`. Findings and their
+  fingerprints do not change.
+
 ## [0.6.0] - 2026-12-29
 
 axe-core now reads all the markup of JSX and TSX files, and the report lists the files that could

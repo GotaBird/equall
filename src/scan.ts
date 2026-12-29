@@ -276,7 +276,7 @@ async function scan(options: RunScanOptions): Promise<ScanResult> {
   // subtracts (page-level rules that can't be verified on a fragment).
   // `unchecked` is complete here: every file a scanner could not read is already in it.
   const ifAllChecked = computeCoverage(scanners, files, failedScanners, analysing)
-  const coverage = withUncheckedFiles(ifAllChecked, unchecked)
+  const coverage = withUncheckedFiles(ifAllChecked, unchecked, scanners)
   const notFullyChecked = new Set(ifAllChecked.auto_criteria.filter((c) => !coverage.auto_criteria.includes(c)))
   coverage.reclassified = summarizeReclassified(reclassified)
   const exercised = honestTestedCriteria(coverage, coverage.reclassified)
