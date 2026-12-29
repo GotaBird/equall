@@ -10,6 +10,7 @@ import type {
   FileType,
 } from '../types.js'
 import { errorText } from '../utils/error-text.js'
+import { outOfTime } from '../utils/limits.js'
 import { extractHtml } from '../utils/html-extract.js'
 
 // Resolve the bundled text-readability version
@@ -70,6 +71,7 @@ export class ReadabilityScanner implements ScannerAdapter {
     const allIssues: EquallIssue[] = []
 
     for (const file of scannableFiles) {
+      if (outOfTime(context, this.name, file.path)) continue
       try {
         // prose: grade the text people read, not template interpolations ({{ t('key') }}).
         const html = extractHtml(file.content, file.type, { prose: true })

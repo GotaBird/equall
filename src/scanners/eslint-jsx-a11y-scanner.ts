@@ -3,6 +3,7 @@ import jsxA11yModule from 'eslint-plugin-jsx-a11y'
 import * as tsParser from '@typescript-eslint/parser'
 import { createRequire } from 'node:module'
 import { errorText } from '../utils/error-text.js'
+import { outOfTime } from '../utils/limits.js'
 import { astroParser } from '../utils/parsers.js'
 import { fingerprint } from '../utils/fingerprint.js'
 import { sanitizeIgnoreReason } from '../utils/ignore-reason.js'
@@ -318,13 +319,21 @@ export class EslintJsxA11yScanner implements ScannerAdapter {
         results = await lintEach(eligibleFiles, context, (f) =>
           eslint.lintText(f.content, { filePath: f.absolute_path, warnIgnored: false }))
       } else {
-        try {
-          results = await eslint.lintFiles(eligibleFiles.map((f) => f.absolute_path))
-        } catch {
-          // A rule that throws on one file rejects the whole batch: lint the files one by one,
-          // so only the file that cannot be analysed is lost.
-          results = await lintEach(eligibleFiles, context, (f) => eslint.lintFiles([f.absolute_path]))
+        // In batches, so the time limit is seen between two of them.
+        results = []
+        const alone: FileEntry[] = []
+        for (let i = 0; i < eligibleFiles.length; i += DISK_BATCH) {
+          const batch = eligibleFiles.slice(i, i + DISK_BATCH).filter((f) => !outOfTime(context, this.name, f.path))
+          if (batch.length === 0) continue
+          try {
+            results.push(...await eslint.lintFiles(batch.map((f) => f.absolute_path)))
+          } catch {
+            // A rule that throws on one file rejects the whole batch: lint its files one by one,
+            // so only the file that cannot be analysed is lost.
+            alone.push(...batch)
+          }
         }
+        if (alone.length > 0) results.push(...await lintEach(alone, context, (f) => eslint.lintFiles([f.absolute_path]), results.length > 0))
       }
 
       const fileByPath = new Map(eligibleFiles.map((f) => [f.absolute_path, f]))
@@ -371,6 +380,7 @@ export class EslintJsxA11yScanner implements ScannerAdapter {
           cwd: context.root_path,
         })
         for (const file of configured) {
+          if (context.unchecked?.some((u) => u.scanner === this.name && u.file_path === file.path)) continue
           // The second pass is an addition: if it fails, keep the first pass's findings and say
           // what could not be checked, never fail the whole scanner.
           let strictResult: ESLint.LintResult | undefined
@@ -406,6 +416,7 @@ function hasMarkup(file: FileEntry): boolean {
 }
 
 const LINT_BATCH = 16
+const DISK_BATCH = 100
 
 // Lint files one by one, a few at a time. A file a rule throws on is reported as not checked and the others
 // keep their findings. When no file could be linted, the scanner itself failed: rethrow.
@@ -413,13 +424,17 @@ async function lintEach(
   files: FileEntry[],
   context: ScanContext,
   lint: (file: FileEntry) => Promise<ESLint.LintResult[]>,
+  othersLinted = false,
 ): Promise<ESLint.LintResult[]> {
   const settled: PromiseSettledResult<ESLint.LintResult[]>[] = []
+  const linted: FileEntry[] = []
   for (let i = 0; i < files.length; i += LINT_BATCH) {
-    settled.push(...await Promise.allSettled(files.slice(i, i + LINT_BATCH).map(lint)))
+    const batch = files.slice(i, i + LINT_BATCH).filter((f) => !outOfTime(context, 'eslint-jsx-a11y', f.path))
+    linted.push(...batch)
+    settled.push(...await Promise.allSettled(batch.map(lint)))
   }
-  const failures = settled.flatMap((s, i) => (s.status === 'rejected' ? [{ file: files[i], error: s.reason as unknown }] : []))
-  if (failures.length > 0 && failures.length === files.length) throw failures[0].error
+  const failures = settled.flatMap((s, i) => (s.status === 'rejected' ? [{ file: linted[i], error: s.reason as unknown }] : []))
+  if (!othersLinted && failures.length > 0 && failures.length === files.length) throw failures[0].error
   for (const { file, error } of failures) {
     context.unchecked?.push({ scanner: 'eslint-jsx-a11y', file_path: file.path, reason: 'analysis_error' })
     context.diagnostics?.push(`[eslint-jsx-a11y] ${file.path} could not be analysed and was not checked by the JSX rules: ${lintErrorText(error)}`)

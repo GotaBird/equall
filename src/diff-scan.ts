@@ -25,6 +25,7 @@ export interface DiffScanOptions {
   cwd?: string                 // Repo root (default process.cwd())
   level?: WcagLevel            // WCAG target, forwarded to scanBuffer (default 'AA')
   disableScanners?: string[]   // Scanner names to skip, forwarded to scanBuffer
+  limits?: boolean             // Leave out the files over the limits (default true), forwarded to scanBuffer
 }
 
 // Diff-aware result: only the new violations are surfaced. `legacy` is surfaced for honesty (it
@@ -350,7 +351,7 @@ export async function runDiffScan(options: DiffScanOptions): Promise<DiffScanRes
 
   // Compare occurrence by occurrence, then fold the classified head issues (foldClassified).
   const disableScanners = options.disableScanners ?? []
-  const scanOptions = { level, disableScanners, keepOccurrences: true }
+  const scanOptions = { level, disableScanners, keepOccurrences: true, limits: options.limits }
   const active = (issues: EquallIssue[]) => issues.filter((i) => !i.ignored)
   const ignoredOnly = (issues: EquallIssue[]) => issues.filter((i) => i.ignored)
 

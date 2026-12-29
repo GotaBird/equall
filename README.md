@@ -145,7 +145,9 @@ ignored issue and `summary.ignored_by_source` splits it by source. A merged issu
 `merged_fingerprints`. The result also says what could not be checked: `unchecked` lists
 `{ scanner, file_path, reason }` per file (`reason` is `parse_error`, `analysis_error`,
 `read_error` or `language_skipped`; `read_error` means that the file was found but could not be
-read), and `diagnostics` carries the same in plain text.
+read, or is over a limit), and `diagnostics` carries the same in plain text.
+A file larger than 2 MB, or with more than 10,000 tags (2,000 for Astro), is not checked, and no new
+file is started after 10 minutes. `--no-limits`, or `limits: false`, checks everything.
 `scanner_failures` names a scanner that could read none of the files it should have read, and
 `summary.files_analysed` counts the files at least one scanner analysed: when it is 0, nothing
 was checked and `score`, which keeps its value, says nothing about the code.

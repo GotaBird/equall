@@ -20,7 +20,7 @@ export function failureText(result: Pick<ScanResult, 'scanner_failures' | 'unche
   const names = result.scanner_failures ?? []
   const onlyUnparsed = (name: string) => {
     const missed = (result.unchecked ?? []).filter((u) => u.scanner === name)
-    return missed.length > 0 && missed.every((u) => u.reason !== 'analysis_error')
+    return missed.some((u) => u.reason === 'parse_error') && missed.every((u) => u.reason !== 'analysis_error')
   }
   const unparsed = names.filter(onlyUnparsed)
   const files = new Set((result.unchecked ?? []).filter((u) => u.reason === 'parse_error' && unparsed.includes(u.scanner)).map((u) => u.file_path)).size
