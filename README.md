@@ -145,8 +145,8 @@ carries the text a lint directive gives after `--`. `summary.ignored_count` coun
 ignored issue and `summary.ignored_by_source` splits it by source. A merged issue lists the fingerprint it absorbed in
 `merged_fingerprints`. The result also says what could not be checked: `unchecked` lists
 `{ scanner, file_path, reason }` per file (`reason` is `parse_error`, `analysis_error`,
-`read_error` or `language_skipped`; `read_error` means that the file was found but could not be
-read, or is over a limit), and `diagnostics` carries the same in plain text.
+`read_error`, `language_skipped` or `limit_reached`; `read_error` means that the file was found but
+could not be read), and `diagnostics` carries the same in plain text.
 A file larger than 2 MB, or with more than 10,000 tags (2,000 for Astro), is not checked, and no new
 file is started after 10 minutes. `--no-limits`, or `limits: false`, checks everything.
 The findings of a file that was not checked are missing from `issues`, so the score can go up without a

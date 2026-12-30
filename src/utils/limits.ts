@@ -8,8 +8,8 @@ export const MAX_TAGS = 10_000
 export const MAX_TAGS_ASTRO = 2_000 // its parser gets slow much earlier
 export const TIME_LIMIT_MS = 10 * 60_000
 
-export const OVER_LIMIT_REASON: UncheckedFile['reason'] = 'read_error'
-export const OUT_OF_TIME_REASON: UncheckedFile['reason'] = 'analysis_error'
+export const OVER_LIMIT_REASON: UncheckedFile['reason'] = 'limit_reached'
+export const OUT_OF_TIME_REASON: UncheckedFile['reason'] = 'limit_reached'
 
 export function sizeLimitText(bytes: number): string | null {
   return bytes > MAX_FILE_BYTES ? `it is larger than ${MAX_FILE_BYTES / 1024 / 1024} MB` : null
