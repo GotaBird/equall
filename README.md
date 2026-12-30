@@ -154,11 +154,13 @@ new file is started after 10 minutes, counted over the whole scan, or over the w
 scan. `--no-limits`, or `limits: false`, checks everything. The findings of a file that was not
 checked are missing from `issues`, so the score can go up without a fix. If you track findings from
 one scan to the next, treat a missing finding as fixed only when `unchecked` has no entry with its
-`file_path` and its `scanner` (any of its `scanners` for a merged finding). In a diff scan, when only
-the base version of a file was left out by a limit, its findings are not reported as new, and the file
-is listed in `unchecked` for each scanner that found something. What a limit left out never fails
-`--fail-on`, so a long diff can pass with files that were not fully checked. It does not weigh on the
-score either, so `--min-score` can pass when it would fail with `--no-limits`. Read `unchecked`.
+`file_path` and its `scanner` (any of its `scanners` for a merged finding). In a diff scan, when a
+scanner could not fully read the base version of a file (a syntax error, a crash, a limit), what it
+finds in the new version may be old. It is not reported as new, unless another scanner can tell, and
+the file is listed in `unchecked` with the reason. A violation added in the same change to such a file
+does not fail `--fail-on` either: review these files. What a limit left out never fails `--fail-on`,
+so a long diff can pass with files that were not fully checked. It does not weigh on the score either,
+so `--min-score` can pass when it would fail with `--no-limits`. Read `unchecked`.
 `scanner_failures` names a scanner that could read none of the files it should have read, and
 `summary.files_analysed` counts the files at least one scanner analysed: when it is 0, nothing
 was checked and `score`, which keeps its value, says nothing about the code.

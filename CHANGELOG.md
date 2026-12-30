@@ -27,6 +27,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **`--diff` no longer reports old findings as new when the earlier version of a file could not be
+  read.** This happened, for example, when a change fixed a syntax error, and it could fail
+  `--fail-on`. When Equall cannot tell whether a finding is new, it now says so, lists the file in
+  `unchecked`, and does not block. This includes a violation added in the same change to such a file,
+  so review these files.
 - **A scanner that failed on every file no longer leaves a criterion marked as supported.** When two
   scanners cover a criterion and one of them could read none of its files, the criterion now reads
   `Not evaluated`, as it already did when that scanner missed only some files. Fewer criteria can read

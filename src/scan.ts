@@ -406,7 +406,7 @@ export function countIgnoredBySource(ignored: EquallIssue[]): Partial<Record<Ign
   return counts
 }
 
-const isLintIgnored = (issue: EquallIssue) =>
+export const isLintIgnored = (issue: EquallIssue) =>
   issue.ignored === true && (issue.ignore_source === 'lint-directive' || issue.ignore_source === 'lint-config')
 
 // Fold raw occurrences the way a full scan does: cross-engine merge, then within-engine dedup.

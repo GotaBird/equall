@@ -9,7 +9,7 @@ import { printResult, printJson } from './output/terminal.js'
 import { BOLD, GRAY, RESET, GREEN, YELLOW, setColorEnabled, shouldUseColor } from './output/color.js'
 import { findIgnores, removeIgnore, clearAllIgnores, addIgnore, addIgnoreFile, checkLineIgnore } from './ignores.js'
 import { computeExitCode, incompleteScanReason } from './exit-code.js'
-import { runDiffScan } from './diff-scan.js'
+import { diffScan } from './diff-scan.js'
 import { printable, printableText } from './output/printable.js'
 import { printDiffResult } from './output/diff.js'
 import { SEVERITIES, isSeverity, resolveBaseRef, computeDiffExitCode, formatAnnotations, formatStepSummary } from './ci/diff-gate.js'
@@ -337,20 +337,20 @@ async function runDiffCommand(
   const scope = opts.workingTree ? ' (working tree)' : ''
   const spinner = opts.json ? null : ora({ text: `Scanning changes since ${base}${scope}`, indent: 2 }).start()
   try {
-    const result = await runDiffScan({ base, cwd: resolve(path), level, disableScanners: opts.readability === false ? ['readability'] : [], limits: opts.limits, ...(opts.workingTree ? { workingTree: true } : {}) })
+    const { result, dating } = await diffScan({ base, cwd: resolve(path), level, disableScanners: opts.readability === false ? ['readability'] : [], limits: opts.limits, ...(opts.workingTree ? { workingTree: true } : {}) })
     spinner?.stop()
     if (opts.json) {
       console.log(JSON.stringify(result, null, 2))
     } else {
-      printDiffResult(result, { base, failOn, color: shouldUseColor({ flag: opts.color }) })
+      printDiffResult(result, { base, failOn, color: shouldUseColor({ flag: opts.color }) }, dating)
       // Annotations are read from stdout by the Actions runner; never mixed into --json.
-      if (process.env.GITHUB_ACTIONS === 'true') for (const line of formatAnnotations(result, failOn)) console.log(line)
+      if (process.env.GITHUB_ACTIONS === 'true') for (const line of formatAnnotations(result, failOn, dating)) console.log(line)
     }
     // The job summary lists every finding (annotations are capped per step). Best effort: a
     // summary that cannot be written never changes the check's result.
     if (process.env.GITHUB_STEP_SUMMARY) {
       try {
-        appendFileSync(process.env.GITHUB_STEP_SUMMARY, formatStepSummary(result, base, failOn) + '\n')
+        appendFileSync(process.env.GITHUB_STEP_SUMMARY, formatStepSummary(result, base, failOn, dating) + '\n')
       } catch {
         // ignore
       }
