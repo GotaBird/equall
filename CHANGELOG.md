@@ -14,10 +14,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   listed in `unchecked` with a new reason, `limit_reached`, so no criterion reads `Supports (automated)`
   because of them. `--no-limits`, or `limits: false` in the API, checks everything. `timeLimitMs`,
   in `runScan` and `scanBuffer`, sets another time limit. The check of one file is never interrupted.
-- **The same limits apply to `--diff`, and the 10 minutes cover the whole diff.** A file left out by a
-  limit never fails `--fail-on`, so a long diff can pass with files that were not checked: they are
-  listed in `unchecked`. When only the earlier version of a file was left out, its findings are not
-  reported as new, and the report says that it could not tell whether they were.
+- **`--min-score` can pass when a file is left out by a limit.** The score covers only what was checked,
+  so it can be higher than with `--no-limits`. The report says so next to the score.
+- **The same limits apply to `--diff`, and the 10 minutes cover the whole diff.** What a limit left
+  out never fails `--fail-on`, so a long diff can pass with files that were not fully checked: they
+  are listed in `unchecked`. When only the earlier version of a file was left out, its findings are
+  not reported as new, and the report says that it could not tell whether they were.
 - **The `--diff` report is clearer about what it does not block.** The terminal and the GitHub job
   summary count the findings that existed before the change apart from those whose age is unknown, in
   the same words. For a file that was not fully checked, they say whether findings may have been missed

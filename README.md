@@ -67,7 +67,7 @@ equall --help                      # all commands and options
 
 A successful scan always exits `0`. Pass `--min-score <n>` to fail when the score drops
 below a threshold; it exits `2` when the score cannot be relied on, because no file could be
-analysed or a scanner failed. A path that does not exist, or is a file rather than a folder,
+analysed, or a scanner failed or had no time to check any file. A path that does not exist, or is a file rather than a folder,
 exits `2`.
 On a repository with existing debt, prefer the diff gate below: it fails only on what a
 change introduces. Criteria above your target level (e.g. AAA under the
@@ -146,7 +146,8 @@ ignored issue and `summary.ignored_by_source` splits it by source. A merged issu
 `merged_fingerprints`. The result also says what could not be checked: `unchecked` lists
 `{ scanner, file_path, reason }` per file (`reason` is `parse_error`, `analysis_error`,
 `read_error`, `language_skipped` or `limit_reached`; `read_error` means that the file was found but
-could not be read), and `diagnostics` carries the same in plain text.
+could not be read), and `diagnostics` says it in plain
+text (for the time limit, only how many files).
 A file larger than 2 MB, or with more than 10,000 tags (2,000 for Astro), is not checked. Every `<`
 followed by a letter in the source counts as a tag: comments, scripts and TypeScript generics too. No
 new file is started after 10 minutes, counted over the whole scan, or over the whole diff in a diff
@@ -155,9 +156,9 @@ checked are missing from `issues`, so the score can go up without a fix. If you 
 one scan to the next, treat a missing finding as fixed only when `unchecked` has no entry with its
 `file_path` and its `scanner` (any of its `scanners` for a merged finding). In a diff scan, when only
 the base version of a file was left out by a limit, its findings are not reported as new, and the file
-is listed in `unchecked` for each scanner that found something. A file left out by a limit never fails
-`--fail-on`, so a long diff can pass with files that were not checked, and a scan can pass
-`--min-score` as long as other files were analysed: read `unchecked`.
+is listed in `unchecked` for each scanner that found something. What a limit left out never fails
+`--fail-on`, so a long diff can pass with files that were not fully checked. It does not weigh on the
+score either, so `--min-score` can pass when it would fail with `--no-limits`. Read `unchecked`.
 `scanner_failures` names a scanner that could read none of the files it should have read, and
 `summary.files_analysed` counts the files at least one scanner analysed: when it is 0, nothing
 was checked and `score`, which keeps its value, says nothing about the code.

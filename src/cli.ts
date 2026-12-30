@@ -56,7 +56,7 @@ program
   .option('--no-color', 'Disable colored output (also off when NO_COLOR is set or output is not a terminal; FORCE_COLOR forces it on)')
   .option('--no-readability', 'Disable readability (Flesch-Kincaid) scanner — English-only, experimental')
   .option('--no-limits', 'Also check the files over the size limits (2 MB, 10,000 tags, 2,000 for Astro), with no time limit. Can be very slow')
-  .option('--min-score <n>', 'CI gate: exit 1 if the score is below <n> (0-100). Omit to always exit 0 on a successful scan')
+  .option('--min-score <n>', 'CI gate: exit 1 if the score is below <n> (0-100). Omit to always exit 0 on a successful scan. The score covers only the files that were checked (see --no-limits)')
   .option('--diff [base]', 'Report only what changed since <base> (a git ref). With no value, the pull request target branch is read from GitHub Actions, GitLab CI or Azure Pipelines')
   .option('--fail-on <severity>', 'With --diff: exit 1 if the change introduces a violation at <severity> or above (critical, serious, moderate, minor)')
   .option('--working-tree', 'With --diff: compare <base> with the working tree (modified, staged and untracked files) instead of the last commit')

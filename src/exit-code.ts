@@ -1,3 +1,4 @@
+import { OUT_OF_TIME_REASON } from './utils/limits.js'
 import type { ScanResult } from './types.js'
 
 type GateInput = Pick<ScanResult, 'score' | 'scanner_failures' | 'unchecked'> & Partial<Pick<ScanResult, 'scanners_used'>> & {
@@ -15,7 +16,7 @@ export function noScoreText(result: Omit<GateInput, 'score'>): string | null {
 }
 
 // What happened to the scanners in `scanner_failures`, or null when there is none. A scanner that
-// only met files it cannot parse did not crash: it says how many.
+// only met files it cannot parse did not crash: it says how many. Nor did one the time limit stopped.
 export function failureText(result: Pick<ScanResult, 'scanner_failures' | 'unchecked'>): string | null {
   const names = result.scanner_failures ?? []
   const onlyUnparsed = (name: string) => {
@@ -24,10 +25,15 @@ export function failureText(result: Pick<ScanResult, 'scanner_failures' | 'unche
   }
   const unparsed = names.filter(onlyUnparsed)
   const files = new Set((result.unchecked ?? []).filter((u) => u.reason === 'parse_error' && unparsed.includes(u.scanner)).map((u) => u.file_path)).size
-  const failed = names.filter((name) => !unparsed.includes(name))
+  const late = names.filter((name) => {
+    const missed = (result.unchecked ?? []).filter((u) => u.scanner === name)
+    return missed.length > 0 && missed.every((u) => u.reason === OUT_OF_TIME_REASON)
+  })
+  const failed = names.filter((name) => !unparsed.includes(name) && !late.includes(name))
   return [
     failed.length > 0 ? `${failed.join(', ')} failed and checked nothing` : '',
     unparsed.length > 0 ? `${unparsed.join(', ')} could not parse ${files} file${files > 1 ? 's' : ''} and read no other markup` : '',
+    late.length > 0 ? `${late.join(', ')} had no time to check any file` : '',
   ].filter(Boolean).join('; ') || null
 }
 

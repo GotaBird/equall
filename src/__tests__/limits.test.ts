@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { computeDiffExitCode, formatAnnotations, formatStepSummary } from '../ci/diff-gate.js'
 import { runDiffScan } from '../diff-scan.js'
-import { incompleteScanReason } from '../exit-code.js'
+import { computeExitCode, incompleteScanReason } from '../exit-code.js'
 import { printResult } from '../output/terminal.js'
 import { runScan } from '../scan.js'
 import { fileLimitText, MAX_FILE_BYTES, MAX_TAGS, MAX_TAGS_ASTRO, OUT_OF_TIME_REASON, OVER_LIMIT_REASON, TIME_LIMIT_MS } from '../utils/limits.js'
@@ -63,6 +63,14 @@ describe('a scan with a file over a limit', () => {
     expect(r.scanner_failures).toEqual([])
   })
 
+  it('does not weigh on the score, so a gate can pass without it', async () => {
+    const files = [{ path: 'ok.html', content: '<main><p>Text</p></main>' }, { path: 'large.html', content: LARGE }]
+    const [left, all] = [await runScan({ files }), await runScan({ files, limits: false })]
+    expect(left.score).toBeGreaterThan(all.score)
+    expect(computeExitCode(left, left.score)).toBe(0)
+    expect(computeExitCode(all, left.score)).toBe(1)
+  })
+
   it('cannot pass a gate when it is the only file', async () => {
     const r = await runScan({ files: [{ path: 'large.html', content: LARGE }] })
     expect(incompleteScanReason(r)).toBe('no file could be analysed')
@@ -96,6 +104,13 @@ describe('a scan with a file over a limit', () => {
     try {
       printResult(r, { color: false })
       expect(log.mock.calls.join('\n')).toContain('1 of 2 files could not be fully checked')
+      expect(log.mock.calls.join('\n')).toContain('The score covers only what was checked: a limit left out all or part of 1 file. Run with --no-limits to lift the limits.')
+      log.mockClear()
+      printResult(await runScan({ files: [{ path: 'large.html', content: LARGE }] }), { color: false })
+      expect(log.mock.calls.join('\n')).toMatch(/No score[\s\S]*\n {2}A limit left out all or part of 1 file\. Run with --no-limits/)
+      log.mockClear()
+      printResult(await runScan({ files: [{ path: 'bad.html', content: BAD }] }), { color: false })
+      expect(log.mock.calls.join('\n')).not.toContain('--no-limits')
     } finally {
       log.mockRestore()
     }
@@ -188,6 +203,13 @@ describe('a diff scan when only the base version was over a limit', () => {
 
 describe('the time limit', () => {
   const files = [{ path: 'a.html', content: BAD }, { path: 'B.tsx', content: 'export const B = () => <img src="b.png" />' }]
+
+  it('does not say that a scanner it stopped has failed, and the gate still cannot pass', () => {
+    const entry = (scanner: string, reason: 'limit_reached' | 'analysis_error') => ({ scanner, file_path: 'a.html', reason })
+    const r = { score: 100, scanner_failures: ['axe-core', 'readability'], unchecked: [entry('axe-core', 'analysis_error'), entry('readability', 'limit_reached')], summary: { files_analysed: 1 } }
+    expect(incompleteScanReason(r)).toBe('axe-core failed and checked nothing; readability had no time to check any file')
+    expect(computeExitCode(r, 0)).toBe(2)
+  })
 
   it('lists every file that was not started, and the gate cannot pass', async () => {
     const r = await runScan({ files, timeLimitMs: 0 })
