@@ -1,8 +1,9 @@
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 import { execFileSync, spawnSync } from 'node:child_process'
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { computeDiffExitCode } from '../ci/diff-gate.js'
 import { runDiffScan } from '../diff-scan.js'
 import { incompleteScanReason } from '../exit-code.js'
 import { runScan } from '../scan.js'
@@ -74,6 +75,42 @@ describe('a scan with a file over a limit', () => {
     expect(r.new_issues).toEqual([])
     expect(r.unchecked.map((u) => u.file_path)).toContain('large.html')
     expect((await runDiffScan({ base: 'HEAD~1', cwd: dir, limits: false })).new_issues.map((i) => i.scanner_rule_id)).toContain('image-alt')
+  })
+})
+
+describe('a diff scan when only the base version was over a limit', () => {
+  let dir: string
+  const git = (...args: string[]) => execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.com', ...args], { cwd: dir })
+  beforeAll(() => {
+    dir = mkdtempSync(join(tmpdir(), 'equall-limits-base-'))
+    git('init', '-q')
+    writeFileSync(join(dir, 'page.html'), LARGE)
+    git('add', '.')
+    git('commit', '-q', '-m', 'base')
+    writeFileSync(join(dir, 'page.html'), BAD)
+    writeFileSync(join(dir, 'other.html'), BAD)
+    git('add', '.')
+    git('commit', '-q', '-m', 'shrink the page, add another one')
+  })
+  afterAll(() => rmSync(dir, { recursive: true, force: true }))
+
+  it('does not call its findings new, and says that it could not be compared', async () => {
+    const r = await runDiffScan({ base: 'HEAD~1', cwd: dir })
+    const at = (issues: { file_path: string; scanner_rule_id: string }[]) => issues.map((i) => `${i.file_path} ${i.scanner_rule_id}`)
+    expect(at(r.new_issues)).toEqual(['other.html image-alt'])
+    expect(at(r.legacy_issues)).toContain('page.html image-alt')
+    expect(r.unchecked).toEqual(['axe-core', 'error-identification', 'readability'].map((scanner) => ({ scanner, file_path: 'page.html', reason: OVER_LIMIT_REASON })))
+    expect(r.summary.unchecked_count).toBe(3)
+    // Same exit code as when the new version is the one over the limit: the file does not block.
+    expect(computeDiffExitCode({ ...r, new_issues: r.new_issues.filter((i) => i.file_path === 'page.html') }, 'minor')).toBe(0)
+    expect(computeDiffExitCode(r, 'minor')).toBe(1)
+  })
+
+  it('compares the two versions with limits off', async () => {
+    const r = await runDiffScan({ base: 'HEAD~1', cwd: dir, limits: false })
+    expect(r.new_issues.map((i) => i.file_path)).toEqual(['other.html'])
+    expect(r.legacy_issues.map((i) => i.file_path)).toContain('page.html')
+    expect(r.unchecked).toEqual([])
   })
 })
 

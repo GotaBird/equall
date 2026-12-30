@@ -13,7 +13,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   tags (2,000 for Astro), is not checked, and no new file is started after 10 minutes. These files are
   listed in `unchecked`, so no criterion reads `Supports (automated)` because of them. `--no-limits`,
   or `limits: false` in the API, checks everything. `timeLimitMs` sets another time limit. The check of
-  one file is never interrupted.
+  one file is never interrupted. With `--diff`, a file whose earlier version was over a limit is listed in
+  `unchecked`, and its findings are not reported as new.
 
 ### Fixed
 

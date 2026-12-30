@@ -8,6 +8,7 @@ import { fileTypeForPath, isDefaultExcluded } from './discover.js'
 import { isBeyondTarget } from './scoring/score.js'
 import { gitEnvironment } from './utils/git-env.js'
 import { gitProgram } from './utils/git-path.js'
+import { OVER_LIMIT_REASON } from './utils/limits.js'
 import { isInTree } from './utils/tree-files.js'
 import type { EquallIssue, UncheckedFile, WcagLevel } from './types.js'
 
@@ -43,7 +44,9 @@ export interface DiffScanResult {
   new_issues: EquallIssue[]
   new_review_only: EquallIssue[] // Introduced, but static analysis can't confirm them (review_only)
   new_advisory: EquallIssue[]    // Introduced best-practice or above-target findings (never counted)
-  legacy_issues: EquallIssue[] // Findings in changed files that already existed at base (any kind)
+  // Findings in changed files that already existed at base (any kind), or that could not be
+  // compared because the base version was over a limit: those files are in `unchecked` too.
+  legacy_issues: EquallIssue[]
   // Ignored findings (a lint directive, an inline lint configuration, equall-ignore) the change
   // added: head ignored occurrences beyond the base ignored occurrences of the same fingerprint.
   // Either a comment was added on an existing finding, or a violation was added together with
@@ -55,6 +58,7 @@ export interface DiffScanResult {
   excluded: string[]           // Changed files skipped like a full scan skips them (tests, stories, builds)
   // Changed files a scanner could not check at HEAD (parse or analysis error). What that
   // scanner would have found there is unknown, so a passing gate says nothing about them.
+  // Also the files whose base version was over a limit: what the change added is unknown.
   unchecked: UncheckedFile[]
   // Those of `unchecked` where the same scanner already failed on the base version of the file:
   // existing debt, so they never block. Optional for older consumers; runDiffScan always sets it.
@@ -440,8 +444,16 @@ export async function runDiffScan(options: DiffScanOptions): Promise<DiffScanRes
       baseResult?.unchecked?.some((b) => b.scanner === u.scanner && b.reason === u.reason)))
     const baseIssues = active(baseAll)
 
+    // A base version left out by a limit has no findings to compare with: what the scanner finds
+    // at HEAD may have been there before, so it is not called new and the file is listed.
+    const notCompared = (baseResult?.unchecked ?? []).filter((b) =>
+      b.reason === OVER_LIMIT_REASON && !headResult.unchecked?.some((u) => u.scanner === b.scanner))
+    unchecked.push(...notCompared)
+    const comparable = (issue: EquallIssue) => !notCompared.some((u) => u.scanner === issue.scanner)
+    const onlyComparable = (isNew: Set<EquallIssue>) => new Set([...isNew].filter(comparable))
+
     const { isNew, issues } = await classifyByCount(headIssues, baseIssues, () => head.added(mergeBase, file.path))
-    const classified = foldClassified(issues, isNew)
+    const classified = foldClassified(issues, onlyComparable(isNew))
     legacyIssues.push(...classified.legacyIssues)
     for (const issue of classified.newIssues) {
       if (issue.review_only) newReviewOnly.push(issue)
@@ -452,7 +464,7 @@ export async function runDiffScan(options: DiffScanOptions): Promise<DiffScanRes
     // Ignored occurrences are classified the same way, against the base's ignored ones: a
     // comment that was already there adds nothing, a comment the change added is listed.
     const ignoredClassified = await classifyByCount(headIgnored, ignoredOnly(baseAll), () => head.added(mergeBase, file.path))
-    newIgnored.push(...foldClassified(ignoredClassified.issues, ignoredClassified.isNew).newIssues)
+    newIgnored.push(...foldClassified(ignoredClassified.issues, onlyComparable(ignoredClassified.isNew)).newIssues)
     filesScanned++
   }
 
