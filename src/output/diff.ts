@@ -61,7 +61,7 @@ export function printDiffResult(raw: DiffScanResult, options: PrintDiffOptions):
   }
 
   if (result.legacy_issues.length > 0) {
-    console.log(`  ${GRAY}${result.legacy_issues.length} finding(s) in the changed files already existed before this change — not blocking.${RESET}`)
+    console.log(`  ${GRAY}${result.legacy_issues.length} finding(s) in the changed files already existed before this change, or could not be compared with it — not blocking.${RESET}`)
   }
   if (result.not_testable.length > 0) {
     // CSS, scripts and config can still affect accessibility (contrast, focus, behaviour):
@@ -73,8 +73,8 @@ export function printDiffResult(raw: DiffScanResult, options: PrintDiffOptions):
     console.log(`  ${GRAY}${n} changed file(s) not statically testable: ${shown}${more}${RESET}`)
   }
   if (result.unchecked.length > 0) {
-    // A file a scanner could not analyse is a blind spot: never let a passing check hide it.
-    console.log(`  ${YELLOW}${countUncheckedFiles(result)} changed file(s) not checked — the scanner could not analyse them, so their findings are unknown:${RESET}`)
+    // A file a scanner did not fully check is a blind spot: never let a passing check hide it.
+    console.log(`  ${YELLOW}${countUncheckedFiles(result)} changed file(s) not fully checked — findings in them may be missing or could not be compared:${RESET}`)
     for (const u of result.unchecked) console.log(`    ${GRAY}${u.file_path} (${u.scanner}: ${u.reason})${RESET}`)
   }
   if (result.excluded.length > 0) {

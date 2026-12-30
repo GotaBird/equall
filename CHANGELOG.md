@@ -12,12 +12,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **A very large file no longer holds up the whole scan.** A file over 2 MB, or with more than 10,000
   tags (2,000 for Astro), is not checked, and no new file is started after 10 minutes. These files are
   listed in `unchecked` with a new reason, `limit_reached`, so no criterion reads `Supports (automated)`
-  because of them. `--no-limits`, or `limits: false` in the API, checks everything. `timeLimitMs` sets
-  another time limit. The check of one file is never interrupted.
+  because of them. `--no-limits`, or `limits: false` in the API, checks everything. `timeLimitMs`,
+  in `runScan` and `scanBuffer`, sets another time limit. The check of one file is never interrupted.
 - **The same limits apply to `--diff`, and the 10 minutes cover the whole diff.** A file left out by a
   limit never fails `--fail-on`, so a long diff can pass with files that were not checked: they are
   listed in `unchecked`. When only the earlier version of a file was left out, its findings are not
-  reported as new.
+  reported as new, and the report says that they could not be compared.
+- **The `--diff` report is worded differently.** It now says that a file was "not fully checked", and
+  that a finding "already existed before this change, or could not be compared with it". Scripts that
+  match the old sentences need an update; this wording changes neither the JSON output nor the exit codes.
 
 ### Fixed
 

@@ -79,7 +79,7 @@ describe('files a scanner could not check', () => {
   it('get a warning annotation and a line in the job summary, and never pass silently', () => {
     const r = result({ unchecked: [{ scanner: 'eslint-jsx-a11y', file_path: 'src/Broken.tsx', reason: 'parse_error' }] })
     expect(computeDiffExitCode(r, 'critical')).toBe(0)
-    expect(formatAnnotations(r, 'critical')).toEqual([expect.stringMatching(/^::warning file=src\/Broken\.tsx,title=Equall · not checked::eslint-jsx-a11y could not analyse/)])
+    expect(formatAnnotations(r, 'critical')).toEqual([expect.stringMatching(/^::warning file=src\/Broken\.tsx,title=Equall · not fully checked::eslint-jsx-a11y: this file was not fully checked \(parse_error\)/)])
     expect(formatStepSummary(r, 'origin/main', 'critical')).toContain('`src/Broken.tsx`: eslint-jsx-a11y (parse_error)')
   })
 })

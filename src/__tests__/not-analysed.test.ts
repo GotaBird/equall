@@ -313,7 +313,7 @@ describe.skipIf(process.platform === 'win32' || process.getuid?.() === 0)('a fil
       // One file, whatever the number of scanners that should have read it.
       expect(r.unchecked.length).toBeGreaterThan(1)
       const report = printed(() => printDiffResult(r, { base: 'main', failOn: null, color: false }))
-      expect(report).toContain('1 changed file(s) not checked')
+      expect(report).toContain('1 changed file(s) not fully checked')
       expect(report).toContain('· 1 not checked ·')
       // A disabled scanner is not said to have missed the file.
       const names = (d: typeof r) => d.unchecked.map((u) => u.scanner)

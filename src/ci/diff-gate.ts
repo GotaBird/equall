@@ -119,8 +119,8 @@ export function formatAnnotations(result: DiffScanResult, failOn: Severity | nul
     ...(result.new_ignored ?? []).map((i) => annotation('notice', i, 'Equall · silenced in this change (not counted)')),
     ...(result.unchecked ?? []).map(
       (u) =>
-        `::warning file=${escapeProperty(u.file_path)},title=${escapeProperty('Equall · not checked')}::` +
-        escapeData(`${u.scanner} could not analyse this file (${u.reason}): its findings are unknown, and a passing check says nothing about them.`),
+        `::warning file=${escapeProperty(u.file_path)},title=${escapeProperty('Equall · not fully checked')}::` +
+        escapeData(`${u.scanner}: this file was not fully checked (${u.reason}). Findings in it may be missing or could not be compared, and a passing check says nothing about them.`),
     ),
   ]
 }
@@ -160,10 +160,10 @@ export function formatStepSummary(result: DiffScanResult, base: string, failOn: 
     lines.push('| | Severity | Where | Rule | WCAG | Message |', '|---|---|---|---|---|---|', ...rows, '')
   }
   if ((result.unchecked ?? []).length > 0) {
-    lines.push('**Not checked** (the scanner could not analyse these files):', '')
+    lines.push('**Not fully checked** (findings in these files may be missing or could not be compared):', '')
     for (const u of result.unchecked) lines.push(`- ${code(u.file_path)}: ${u.scanner} (${u.reason})`)
     lines.push('')
   }
-  if (result.summary.legacy_count > 0) lines.push(`${result.summary.legacy_count} finding(s) in the changed files already existed: not blocking.`, '')
+  if (result.summary.legacy_count > 0) lines.push(`${result.summary.legacy_count} finding(s) in the changed files already existed before this change, or could not be compared with it: not blocking.`, '')
   return lines.join('\n')
 }

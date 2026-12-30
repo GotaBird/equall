@@ -155,7 +155,8 @@ fix. If you track findings from one scan to the next, treat a missing finding as
 `unchecked` has no entry with its `file_path` and its `scanner` (any of its `scanners` for a merged
 finding). In a diff scan, when only the base version of a file was left out by a limit, its findings are
 not reported as new and the file is listed in `unchecked`. A file left out by a limit never fails
-`--fail-on`, so a long diff can pass with files that were not checked: read `unchecked`.
+`--fail-on`, so a long diff can pass with files that were not checked, and a scan can pass
+`--min-score` as long as other files were analysed: read `unchecked`.
 `scanner_failures` names a scanner that could read none of the files it should have read, and
 `summary.files_analysed` counts the files at least one scanner analysed: when it is 0, nothing
 was checked and `score`, which keeps its value, says nothing about the code.
@@ -170,9 +171,9 @@ const one = await scanBuffer('<button></button>', 'Button.html')
 const diff = await runDiffScan({ base: 'origin/main', cwd: './my-project' })
 diff.new_issues      // counted violations the change introduced
 diff.new_review_only // introduced, but static analysis cannot confirm them
-diff.legacy_issues   // already there before the change
+diff.legacy_issues   // already there before the change, or not comparable (see unchecked)
 diff.new_ignored     // silenced by a comment the change added, never counted
-diff.unchecked       // changed files a scanner could not check
+diff.unchecked       // changed files a scanner did not fully check
 diff.unchecked_legacy // the ones it already could not check before the change
 ```
 

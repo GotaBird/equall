@@ -3,9 +3,10 @@ import { execFileSync, spawnSync } from 'node:child_process'
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { computeDiffExitCode } from '../ci/diff-gate.js'
+import { computeDiffExitCode, formatAnnotations, formatStepSummary } from '../ci/diff-gate.js'
 import { runDiffScan } from '../diff-scan.js'
 import { incompleteScanReason } from '../exit-code.js'
+import { printDiffResult } from '../output/diff.js'
 import { runScan } from '../scan.js'
 import { fileLimitText, MAX_FILE_BYTES, MAX_TAGS, MAX_TAGS_ASTRO, OUT_OF_TIME_REASON, OVER_LIMIT_REASON, TIME_LIMIT_MS } from '../utils/limits.js'
 import type { ScanResult } from '../types.js'
@@ -104,6 +105,25 @@ describe('a diff scan when only the base version was over a limit', () => {
     // Same exit code as when the new version is the one over the limit: the file does not block.
     expect(computeDiffExitCode({ ...r, new_issues: r.new_issues.filter((i) => i.file_path === 'page.html') }, 'minor')).toBe(0)
     expect(computeDiffExitCode(r, 'minor')).toBe(1)
+  })
+
+  it('never says in a report that its findings already existed, or that it could not be analysed', async () => {
+    const r = await runDiffScan({ base: 'HEAD~1', cwd: dir })
+    const lines: string[] = []
+    const log = vi.spyOn(console, 'log').mockImplementation((line = '') => { lines.push(String(line)) })
+    try {
+      printDiffResult(r, { base: 'main', failOn: 'minor', color: false })
+    } finally {
+      log.mockRestore()
+    }
+    const [terminal, summary, annotations] = [lines.join('\n'), formatStepSummary(r, 'main', 'minor'), formatAnnotations(r, 'minor').join('\n')]
+    for (const text of [terminal, summary]) expect(text).toContain('already existed before this change, or could not be compared with it')
+    for (const text of [terminal, summary, annotations]) {
+      expect(text).toMatch(/not fully checked/i)
+      expect(text).toContain('may be missing or could not be compared')
+      expect(text).toContain(OVER_LIMIT_REASON)
+      expect(text).not.toContain('could not analyse')
+    }
   })
 
   it('compares the two versions with limits off', async () => {

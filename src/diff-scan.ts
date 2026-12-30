@@ -58,8 +58,9 @@ export interface DiffScanResult {
   new_ignored?: EquallIssue[]
   not_testable: string[]       // Changed files outside the scannable set
   excluded: string[]           // Changed files skipped like a full scan skips them (tests, stories, builds)
-  // Changed files a scanner could not check at HEAD (parse or analysis error). What that
-  // scanner would have found there is unknown, so a passing gate says nothing about them.
+  // Changed files a scanner did not check at HEAD (a file it could not read, parse or analyse, or
+  // one left out by a limit). What it would have found is unknown: a passing gate says nothing
+  // about them.
   // Also the files whose base version was left out by a limit: what the change added is unknown.
   unchecked: UncheckedFile[]
   // Those of `unchecked` where the same scanner already failed on the base version of the file:
