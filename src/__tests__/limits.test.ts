@@ -1,4 +1,4 @@
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest'
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { execFileSync, spawnSync } from 'node:child_process'
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -7,7 +7,7 @@ import { computeDiffExitCode } from '../ci/diff-gate.js'
 import { runDiffScan } from '../diff-scan.js'
 import { incompleteScanReason } from '../exit-code.js'
 import { runScan } from '../scan.js'
-import { fileLimitText, MAX_FILE_BYTES, MAX_TAGS, MAX_TAGS_ASTRO, OUT_OF_TIME_REASON, OVER_LIMIT_REASON } from '../utils/limits.js'
+import { fileLimitText, MAX_FILE_BYTES, MAX_TAGS, MAX_TAGS_ASTRO, OUT_OF_TIME_REASON, OVER_LIMIT_REASON, TIME_LIMIT_MS } from '../utils/limits.js'
 import type { ScanResult } from '../types.js'
 
 const BAD = '<main><img src="a.png"></main>'
@@ -136,9 +136,90 @@ describe('the time limit', () => {
     }
   })
 
+  it('does not read the files that no scanner started', async () => {
+    const pending = [
+      { path: 'Broken.vue', content: '<template><div :a="1" :a="2" v-if></template>' },
+      { path: 'Pug.vue', content: '<template lang="pug">\nimg(src="a.png")\n</template>' },
+      { path: 'Broken.tsx', content: 'export const B = () => <img src="b.png" alt="image" ><' },
+    ]
+    // Read in full, these files say more than "not checked".
+    const all = await runScan({ files: pending })
+    expect(all.diagnostics!.some((d) => d.startsWith('[vue] Pug.vue'))).toBe(true)
+    expect(all.diagnostics!.some((d) => d.startsWith('[jsx] Broken.tsx'))).toBe(true)
+    expect(all.confidence_flags!.map((f) => f.file_path)).toContain('Broken.tsx')
+    const r = await runScan({ files: pending, timeLimitMs: 0 })
+    expect(r.diagnostics!.filter((d) => /^\[(vue|jsx)\]/.test(d))).toEqual([])
+    expect(new Set(r.unchecked!.map((u) => u.reason))).toEqual(new Set([OUT_OF_TIME_REASON]))
+    expect(new Set(r.unchecked!.map((u) => u.file_path))).toEqual(new Set(pending.map((f) => f.path)))
+    expect(r.confidence_flags).toEqual([])
+  })
+
   it('is not used with limits off, and changes nothing when it is not reached', async () => {
     const all = await runScan({ files })
     expect(all.unchecked).toEqual([])
     expect(rules(await runScan({ files, limits: false, timeLimitMs: 0 }))).toEqual(rules(all))
+  })
+})
+
+describe('the time limit of a diff scan', () => {
+  let dir: string
+  const git = (...args: string[]) => execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.com', ...args], { cwd: dir })
+  // A clock that moves forward each time it is read, so the limit is reached without waiting.
+  const clock = (step: number) => {
+    let now = 0
+    vi.spyOn(performance, 'now').mockImplementation(() => (now += step))
+  }
+  beforeEach(() => {
+    dir = mkdtempSync(join(tmpdir(), 'equall-limits-diff-'))
+    git('init', '-q')
+  })
+  afterEach(() => {
+    vi.restoreAllMocks()
+    rmSync(dir, { recursive: true, force: true })
+  })
+
+  it('covers all the changed files together, and lists those that were not started', async () => {
+    git('commit', '-q', '--allow-empty', '-m', 'base')
+    const names = Array.from({ length: 20 }, (_, i) => `p${String(i).padStart(2, '0')}.html`)
+    for (const name of names) writeFileSync(join(dir, name), BAD)
+    git('add', '.')
+    git('commit', '-q', '-m', 'change')
+    clock(TIME_LIMIT_MS / 30)
+    const r = await runDiffScan({ base: 'HEAD~1', cwd: dir })
+    const found = r.new_issues.map((i) => i.file_path)
+    expect(found).toContain('p00.html')
+    expect(found).not.toContain('p19.html')
+    const last = r.unchecked.filter((u) => u.file_path === 'p19.html')
+    expect(last.map((u) => u.scanner).sort()).toEqual(['axe-core', 'error-identification', 'readability'])
+    expect(new Set(last.map((u) => u.reason))).toEqual(new Set([OUT_OF_TIME_REASON]))
+    // No file is lost: each one has its finding, or is listed.
+    expect(names.filter((n) => !found.includes(n) && !r.unchecked.some((u) => u.file_path === n))).toEqual([])
+    expect(r.summary.files_scanned).toBeLessThan(20)
+    expect(computeDiffExitCode({ ...r, new_issues: [] }, 'minor')).toBe(0)
+  })
+
+  it('does not call a finding new when there was no time left for the base version', async () => {
+    writeFileSync(join(dir, 'page.html'), BAD)
+    git('add', '.')
+    git('commit', '-q', '-m', 'base')
+    writeFileSync(join(dir, 'page.html'), `${BAD}\n`)
+    git('commit', '-q', '-a', '-m', 'change')
+    clock(TIME_LIMIT_MS * 0.18) // enough for the new version only
+    const r = await runDiffScan({ base: 'HEAD~1', cwd: dir })
+    expect(r.new_issues).toEqual([])
+    expect(r.legacy_issues.map((i) => i.scanner_rule_id)).toContain('image-alt')
+    expect(new Set(r.unchecked.map((u) => `${u.file_path} ${u.reason}`))).toEqual(new Set([`page.html ${OUT_OF_TIME_REASON}`]))
+    expect(r.unchecked_legacy).toEqual([])
+  })
+
+  it('is not used with limits off', async () => {
+    git('commit', '-q', '--allow-empty', '-m', 'base')
+    writeFileSync(join(dir, 'page.html'), BAD)
+    git('add', '.')
+    git('commit', '-q', '-m', 'change')
+    clock(TIME_LIMIT_MS * 2)
+    const r = await runDiffScan({ base: 'HEAD~1', cwd: dir, limits: false })
+    expect(r.new_issues.map((i) => i.scanner_rule_id)).toContain('image-alt')
+    expect(r.unchecked).toEqual([])
   })
 })

@@ -9,7 +9,7 @@ import { computeConfidenceFlags } from './confidence/index.js'
 import { getCriteriaForStandardLevel } from './wcag-catalog.js'
 import { identified } from './utils/fingerprint.js'
 import { errorText } from './utils/error-text.js'
-import { countOutOfTime, fileLimitText, OVER_LIMIT_REASON, startTimeLimit, TIME_LIMIT_MS } from './utils/limits.js'
+import { countOutOfTime, fileLimitText, neverStarted, OVER_LIMIT_REASON, startTimeLimit, TIME_LIMIT_MS } from './utils/limits.js'
 import { trimCommentEnd } from './utils/text-trim.js'
 import { isDocumentUnit } from './utils/html-extract.js'
 import { clearVueTemplateCache, hasNonHtmlTemplate, vueTemplateParseFailed, vueRawTextSwallow } from './utils/vue-template.js'
@@ -221,10 +221,13 @@ async function scan(options: RunScanOptions): Promise<ScanResult> {
   const analysed = recorded.filter((a) => !failedScanners.has(a.scanner))
   const analysing = new Set(analysed.map((a) => a.scanner))
 
+  // Past the time limit, a file no scanner started is not read by the steps below either.
+  const started = files.filter((f) => !neverStarted(scanContext, f.path))
+
   // 4b. Vue files the template parser could not read were extracted by the first-template
   // fallback, which can miss part of the markup: never present them as fully checked.
   const vueReaders = scannersUsed.map((s) => s.name).filter((name) => scanners.find((sc) => sc.name === name)?.fileTypes.includes('vue'))
-  for (const file of files) {
+  for (const file of started) {
     if (file.type !== 'vue' || !vueTemplateParseFailed(file.content)) continue
     // A template in another language is not read at all: that is a skip, not a failure.
     const skipped = hasNonHtmlTemplate(file.content)
@@ -233,14 +236,14 @@ async function scan(options: RunScanOptions): Promise<ScanResult> {
       ? `[vue] ${file.path} skipped: its template is not written in HTML`
       : `[vue] ${file.path}: the template could not be parsed; it was read with a fallback that may miss part of the markup`)
   }
-  for (const file of files) {
+  for (const file of started) {
     if (file.type === 'vue' && vueReaders.includes('axe-core') && vueRawTextSwallow(file.content)) {
       diagnostics.push(`[vue] ${file.path}: a self-closing raw-text element (e.g. <textarea />) makes the markup after it unreadable to axe-core; write its end tag to have it checked`)
     }
   }
 
   // Same for JSX files: the fallback only sees the first returned markup.
-  for (const file of files) {
+  for (const file of started) {
     if ((file.type !== 'jsx' && file.type !== 'tsx') || !file.content.includes('<') || jsxMarkup(file.content, file.type) !== null) continue
     // axe-core is the only one that reads this markup; the lint scanner reports its own errors.
     if (!scannersUsed.some((s) => s.name === 'axe-core')) break
@@ -259,7 +262,7 @@ async function scan(options: RunScanOptions): Promise<ScanResult> {
   // post-filter, after dedup (honest counts) and before ignores (an equall-ignore on a
   // reclassified issue is a harmless no-op, ignored_count stays meaningful). Reclassified
   // issues leave `issues` entirely and surface in coverage.reclassified (step 10).
-  const fragmentByPath = new Map(files.map((f) => [f.path, !isDocumentUnit(f.content, f.type)]))
+  const fragmentByPath = new Map(started.map((f) => [f.path, !isDocumentUnit(f.content, f.type)]))
   const { kept, reclassified } = partitionPageLevelIssues(
     deduped,
     (path) => fragmentByPath.get(path) ?? true // unknown path → conservative: fragment
@@ -329,9 +332,9 @@ async function scan(options: RunScanOptions): Promise<ScanResult> {
   result.standard = scanOptions.standard ?? 'wcag22'
 
   // 13. Alt-quality confidence flags — an ADVISORY over the raw file contents. Runs
-  // after the score + verdicts and only reads `files`, so it cannot alter any of them. Always
+  // after the score + verdicts and only reads the files, so it cannot alter any of them. Always
   // attached ([] when none) for a stable JSON shape.
-  result.confidence_flags = confidenceFlags(files, diagnostics)
+  result.confidence_flags = confidenceFlags(started, diagnostics)
 
   const late = countOutOfTime(scanContext)
   if (late > 0) diagnostics.push(`[limits] the time limit was reached: ${late} ${late === 1 ? 'file was' : 'files were'} not fully checked`)

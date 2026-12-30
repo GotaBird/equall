@@ -8,7 +8,7 @@ import { fileTypeForPath, isDefaultExcluded } from './discover.js'
 import { isBeyondTarget } from './scoring/score.js'
 import { gitEnvironment } from './utils/git-env.js'
 import { gitProgram } from './utils/git-path.js'
-import { OVER_LIMIT_REASON } from './utils/limits.js'
+import { fileLimitText, OUT_OF_TIME_REASON, OVER_LIMIT_REASON, TIME_LIMIT_MS } from './utils/limits.js'
 import { isInTree } from './utils/tree-files.js'
 import type { EquallIssue, UncheckedFile, WcagLevel } from './types.js'
 
@@ -27,7 +27,9 @@ export interface DiffScanOptions {
   cwd?: string                 // Repo root (default process.cwd())
   level?: WcagLevel            // WCAG target, forwarded to scanBuffer (default 'AA')
   disableScanners?: string[]   // Scanner names to skip, forwarded to scanBuffer
-  limits?: boolean             // Leave out the files over the limits (default true), forwarded to scanBuffer
+  // Leave out the files over the limits (default true), forwarded to scanBuffer. The time limit
+  // covers the whole diff, both versions of every file.
+  limits?: boolean
 }
 
 // Diff-aware result: only the new violations are surfaced. `legacy` is surfaced for honesty (it
@@ -45,7 +47,7 @@ export interface DiffScanResult {
   new_review_only: EquallIssue[] // Introduced, but static analysis can't confirm them (review_only)
   new_advisory: EquallIssue[]    // Introduced best-practice or above-target findings (never counted)
   // Findings in changed files that already existed at base (any kind), or that could not be
-  // compared because the base version was over a limit: those files are in `unchecked` too.
+  // compared because the base version was left out by a limit: those files are in `unchecked` too.
   legacy_issues: EquallIssue[]
   // Ignored findings (a lint directive, an inline lint configuration, equall-ignore) the change
   // added: head ignored occurrences beyond the base ignored occurrences of the same fingerprint.
@@ -58,7 +60,7 @@ export interface DiffScanResult {
   excluded: string[]           // Changed files skipped like a full scan skips them (tests, stories, builds)
   // Changed files a scanner could not check at HEAD (parse or analysis error). What that
   // scanner would have found there is unknown, so a passing gate says nothing about them.
-  // Also the files whose base version was over a limit: what the change added is unknown.
+  // Also the files whose base version was left out by a limit: what the change added is unknown.
   unchecked: UncheckedFile[]
   // Those of `unchecked` where the same scanner already failed on the base version of the file:
   // existing debt, so they never block. Optional for older consumers; runDiffScan always sets it.
@@ -399,6 +401,15 @@ export async function runDiffScan(options: DiffScanOptions): Promise<DiffScanRes
   // Compare occurrence by occurrence, then fold the classified head issues (foldClassified).
   const disableScanners = options.disableScanners ?? []
   const scanOptions = { level, disableScanners, keepOccurrences: true, limits: options.limits }
+  const deadline = options.limits === false ? Infinity : performance.now() + TIME_LIMIT_MS
+  const timeLeft = () => Math.max(0, deadline - performance.now())
+  const scan = (content: string, path: string) => scanBuffer(content, path, { ...scanOptions, timeLimitMs: timeLeft() })
+  const listUnchecked = async (path: string, reason: UncheckedFile['reason']) => {
+    const type = fileTypeForPath(path)
+    for (const scanner of await getAvailableScanners()) {
+      if (scanner.fileTypes.includes(type) && !disableScanners.includes(scanner.name)) unchecked.push({ scanner: scanner.name, file_path: path, reason })
+    }
+  }
   const active = (issues: EquallIssue[]) => issues.filter((i) => !i.ignored)
   const ignoredOnly = (issues: EquallIssue[]) => issues.filter((i) => i.ignored)
 
@@ -417,12 +428,14 @@ export async function runDiffScan(options: DiffScanOptions): Promise<DiffScanRes
       continue
     }
 
+    if (timeLeft() === 0) {
+      await listUnchecked(file.path, OUT_OF_TIME_REASON)
+      continue
+    }
+
     const headContent = await head.read(file.path)
     if (headContent === UNREAD) {
-      const type = fileTypeForPath(file.path)
-      for (const scanner of await getAvailableScanners()) {
-        if (scanner.fileTypes.includes(type) && !disableScanners.includes(scanner.name)) unchecked.push({ scanner: scanner.name, file_path: file.path, reason: 'read_error' })
-      }
+      await listUnchecked(file.path, 'read_error')
       continue
     }
     if (headContent == null) {
@@ -431,17 +444,19 @@ export async function runDiffScan(options: DiffScanOptions): Promise<DiffScanRes
       continue
     }
 
-    const headResult = await scanBuffer(headContent, file.path, scanOptions)
+    const headResult = await scan(headContent, file.path)
     const headIssues = active(headResult.issues)
     const headIgnored = ignoredOnly(headResult.issues)
     unchecked.push(...(headResult.unchecked ?? []))
 
     // Whole-file scope: the base version of the SAME path is the reference set.
     const baseContent = file.status === 'A' ? null : await showFile(cwd, mergeBase, file.path)
-    const baseResult = baseContent == null ? null : await scanBuffer(baseContent, file.path, scanOptions)
+    const baseResult = baseContent == null ? null : await scan(baseContent, file.path)
     const baseAll = baseResult?.issues ?? []
-    uncheckedLegacy.push(...(headResult.unchecked ?? []).filter((u) =>
-      baseResult?.unchecked?.some((b) => b.scanner === u.scanner && b.reason === u.reason)))
+    // A base version over a size limit is existing debt; one the time ran out on says nothing.
+    const baseOverLimit = baseContent != null && fileLimitText(baseContent, fileTypeForPath(file.path)) !== null
+    uncheckedLegacy.push(...(headResult.unchecked ?? []).filter((u) => (u.reason !== OVER_LIMIT_REASON || baseOverLimit)
+      && baseResult?.unchecked?.some((b) => b.scanner === u.scanner && b.reason === u.reason)))
     const baseIssues = active(baseAll)
 
     // A base version left out by a limit has no findings to compare with: what the scanner finds

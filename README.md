@@ -148,12 +148,14 @@ ignored issue and `summary.ignored_by_source` splits it by source. A merged issu
 `read_error`, `language_skipped` or `limit_reached`; `read_error` means that the file was found but
 could not be read), and `diagnostics` carries the same in plain text.
 A file larger than 2 MB, or with more than 10,000 tags (2,000 for Astro), is not checked, and no new
-file is started after 10 minutes. `--no-limits`, or `limits: false`, checks everything.
+file is started after 10 minutes, counted over the whole scan, or over the whole diff in a diff scan.
+`--no-limits`, or `limits: false`, checks everything.
 The findings of a file that was not checked are missing from `issues`, so the score can go up without a
 fix. If you track findings from one scan to the next, treat a missing finding as fixed only when
 `unchecked` has no entry with its `file_path` and its `scanner` (any of its `scanners` for a merged
-finding). In a diff scan, when only the base version of a file was over a limit, its findings are not
-reported as new and the file is listed in `unchecked`.
+finding). In a diff scan, when only the base version of a file was left out by a limit, its findings are
+not reported as new and the file is listed in `unchecked`. A file left out by a limit never fails
+`--fail-on`, so a long diff can pass with files that were not checked: read `unchecked`.
 `scanner_failures` names a scanner that could read none of the files it should have read, and
 `summary.files_analysed` counts the files at least one scanner analysed: when it is 0, nothing
 was checked and `score`, which keeps its value, says nothing about the code.

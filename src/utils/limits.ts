@@ -25,21 +25,31 @@ export function fileLimitText(content: string, type: FileType): string | null {
   return null
 }
 
-interface Budget { end: number; skipped: Set<string> }
+interface Budget { end: number; started: Set<string>; skipped: Set<string> }
 const budgets = new WeakMap<ScanContext, Budget>()
 
 export function startTimeLimit(context: ScanContext, ms: number): void {
-  budgets.set(context, { end: performance.now() + ms, skipped: new Set() })
+  budgets.set(context, { end: performance.now() + ms, started: new Set(), skipped: new Set() })
 }
 
 // True when the scan has used its time: the file is then listed as not checked by this scanner.
 // Asked between files, because the check of one file cannot be interrupted.
 export function outOfTime(context: ScanContext, scanner: string, filePath: string): boolean {
   const budget = budgets.get(context)
-  if (!budget || performance.now() < budget.end) return false
+  if (!budget) return false
+  if (performance.now() < budget.end) {
+    budget.started.add(filePath)
+    return false
+  }
   budget.skipped.add(filePath)
   context.unchecked?.push({ scanner, file_path: filePath, reason: OUT_OF_TIME_REASON })
   return true
+}
+
+// True when the time ran out before any scanner started the file: nothing else should read it.
+export function neverStarted(context: ScanContext, filePath: string): boolean {
+  const budget = budgets.get(context)
+  return budget !== undefined && budget.skipped.has(filePath) && !budget.started.has(filePath)
 }
 
 // How many files at least one scanner had no time to check.
