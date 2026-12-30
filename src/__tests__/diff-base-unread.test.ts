@@ -97,17 +97,17 @@ describe('a diff whose base version could not be fully read', () => {
   })
 
   it.each([
-    ['a defect only the scanner that failed reports', 'A.tsx', page(CLICK) + BROKEN, page(CLICK), ['eslint-jsx-a11y parse_error']],
-    ['a defect outside what the fallback reads', 'A.tsx', twoReturns('a', IMG) + BROKEN, twoReturns('a', IMG), ['axe-core parse_error', 'eslint-jsx-a11y parse_error']],
-    ['an Astro file', 'A.astro', `---\nconst a = (\n---\n${CLICK}{(}\n`, `---\n---\n${CLICK}\n`, ['eslint-jsx-a11y parse_error']],
-    ['a Vue template that does not parse', 'A.vue', `<template>\n<div>${IMG}\n`, vue(IMG), ['axe-core parse_error']],
-    ['a Vue template that was not written in HTML', 'A.vue', '<template lang="pug">\nimg(src="a.png")\n</template>\n', vue(IMG), ['axe-core language_skipped']],
-    ['a lint rule that crashed', 'A.tsx', ODD + page(CLICK), page(CLICK), ['eslint-jsx-a11y analysis_error']],
-  ])('does not call an old finding new: %s', async (_, file, before, after, unread) => {
+    ['a defect only the scanner that failed reports', 'A.tsx', page(CLICK) + BROKEN, page(CLICK), ['eslint-jsx-a11y parse_error'], 'jsx-a11y/click-events-have-key-events@1'],
+    ['a defect outside what the fallback reads', 'A.tsx', twoReturns('a', IMG) + BROKEN, twoReturns('a', IMG), ['axe-core parse_error', 'eslint-jsx-a11y parse_error'], 'jsx-a11y/alt-text@3'],
+    ['an Astro file', 'A.astro', `---\nconst a = (\n---\n${CLICK}{(}\n`, `---\n---\n${CLICK}\n`, ['eslint-jsx-a11y parse_error'], 'jsx-a11y/click-events-have-key-events@3'],
+    ['a Vue template that does not parse', 'A.vue', `<template>\n<div>${IMG}\n`, vue(IMG), ['axe-core parse_error'], 'image-alt@2'],
+    ['a Vue template that was not written in HTML', 'A.vue', '<template lang="pug">\nimg(src="a.png")\n</template>\n', vue(IMG), ['axe-core language_skipped'], 'image-alt@2'],
+    ['a lint rule that crashed', 'A.tsx', ODD + page(CLICK), page(CLICK), ['eslint-jsx-a11y analysis_error'], 'jsx-a11y/click-events-have-key-events@1'],
+  ])('does not call an old finding new: %s', async (_, file, before, after, unread, finding) => {
     const d = await change({ [file]: before }, { [file]: after })
     expect(d.result.new_issues).toEqual([])
-    expect(d.dating.undated.size).toBeGreaterThan(0)
-    expect([...d.dating.undated].every((i) => d.result.legacy_issues.includes(i))).toBe(true)
+    expect(ids(d.dating.undated)).toEqual([finding])
+    expect(d.result.legacy_issues).toEqual([...d.dating.undated])
     expect(entries(d.result.unchecked)).toEqual(unread)
     expect(d.dating.baseSide).toEqual(new Set(d.result.unchecked))
     expect(d.result.unchecked_legacy).toEqual(d.result.unchecked)
@@ -117,21 +117,22 @@ describe('a diff whose base version could not be fully read', () => {
   it('does not block on a violation the change adds, and never hides it', async () => {
     const d = await change({ 'A.tsx': page('ok') + BROKEN }, { 'A.tsx': page(CLICK) })
     expect(d.result.new_issues).toEqual([])
-    expect(ids(d.result.legacy_issues)).toContain('jsx-a11y/click-events-have-key-events@1')
+    expect(ids(d.result.legacy_issues)).toEqual(['jsx-a11y/click-events-have-key-events@1'])
+    expect(ids(d.dating.undated)).toEqual(['jsx-a11y/click-events-have-key-events@1'])
     expect(d.result.unchecked).toEqual([{ scanner: 'eslint-jsx-a11y', file_path: 'A.tsx', reason: 'parse_error' }])
     expect(exit(d)).toBe(0)
-    const n = d.dating.undated.size
     for (const report of reports(d)) {
-      expect(report).toContain(n === 1
-        ? 'Equall could not tell whether 1 finding was new. It does not block this check.'
-        : `Equall could not tell whether ${n} findings were new. None block this check.`)
+      expect(report).toContain('Equall could not tell whether 1 finding was new. It does not block this check.')
       expect(report).toContain('Equall could not tell whether some findings were new.')
       expect(report).not.toContain('may have been missed')
     }
+    const message = 'Visible, non-interactive elements with click handlers must have at least one keyboard listener.'
+    expect(reports(d)[0]).toContain(`\n  Could be new:\n  ? serious  A.tsx:1  jsx-a11y/click-events-have-key-events  WCAG 2.1.1\n      ${message}\n`)
+    expect(reports(d)[1]).toContain(`\n| could be new | serious | \`A.tsx:1\` | jsx-a11y/click-events-have-key-events | 2.1.1 | ${message} |\n`)
     expect(reports(d)[0]).toContain('A.tsx (eslint-jsx-a11y: parse_error in the base version)')
     expect(reports(d)[1]).toContain('- `A.tsx`: eslint-jsx-a11y (parse_error in the base version)')
     expect(formatAnnotations(d.result, 'minor', d.dating)).toEqual([
-      '::warning file=A.tsx,title=Equall · File not fully checked::eslint-jsx-a11y found issues in this file, but Equall could not tell whether they were new (parse_error in the base version). These findings do not block this check.',
+      '::warning file=A.tsx,title=Equall · File not fully checked::eslint-jsx-a11y found issues in this file, but Equall could not tell whether they were new (parse_error in the base version). These findings do not block this check: jsx-a11y/click-events-have-key-events (line 1).',
     ])
   })
 
@@ -144,14 +145,33 @@ describe('a diff whose base version could not be fully read', () => {
     }
   })
 
+  it('names in every report the image added while fixing a syntax error', async () => {
+    const d = await change({ 'A.tsx': page('ok') + BROKEN }, { 'A.tsx': page(IMG) })
+    expect(exit(d)).toBe(0)
+    const [report, summary] = reports(d)
+    expect(report).toContain('\n  Could be new:\n  ? serious  A.tsx:1  jsx-a11y/alt-text  WCAG 1.1.1\n')
+    expect(summary).toContain('\n| could be new | serious | `A.tsx:1` | jsx-a11y/alt-text | 1.1.1 | ')
+    // Both scanners report it, and neither could read the base version.
+    expect(formatAnnotations(d.result, 'minor', d.dating)).toEqual(['axe-core', 'eslint-jsx-a11y'].map((scanner) =>
+      `::warning file=A.tsx,title=Equall · File not fully checked::${scanner} found issues in this file, but Equall could not tell whether they were new (parse_error in the base version). These findings do not block this check: jsx-a11y/alt-text (line 1).`))
+  })
+
+  it('names only the findings of unknown age, not the ones that existed', async () => {
+    const d = await change({ 'A.tsx': twoReturns(IMG, 'x') + BROKEN }, { 'A.tsx': twoReturns(IMG, ADDED) })
+    const [report, summary] = reports(d)
+    expect(report.split('\n').filter((l) => l.startsWith('  ? '))).toEqual(['  ? serious  A.tsx:3  jsx-a11y/alt-text  WCAG 1.1.1'])
+    expect(summary.split('\n').filter((l) => l.startsWith('| could be new |')).map((l) => l.split(' | ')[2])).toEqual(['`A.tsx:3`'])
+  })
+
   it.each([
     ['a copy of the old one', IMG],
     ['another one on the same line', ADDED],
   ])('does not hide an added defect behind an old one: %s', async (_, added) => {
     const d = await change({ 'A.tsx': twoReturns(IMG, 'x') + BROKEN }, { 'A.tsx': twoReturns(IMG + added, 'x') })
-    expect(d.dating.undated.size).toBeGreaterThan(0)
-    expect(entries(d.result.unchecked)).toContain('eslint-jsx-a11y parse_error')
-    for (const report of reports(d)) expect(report).toMatch(/Equall could not tell whether (1 other finding was|\d+ others were) new\./)
+    expect([...d.dating.undated].map((i) => i.html_snippet)).toEqual([added])
+    expect(ids(d.result.legacy_issues)).toEqual(['jsx-a11y/alt-text@2', 'jsx-a11y/alt-text@2'])
+    expect(entries(d.result.unchecked)).toEqual(['axe-core parse_error', 'eslint-jsx-a11y parse_error'])
+    for (const report of reports(d)) expect(report).toContain('1 finding existed before this change. Equall could not tell whether 1 other finding was new.')
   })
 
   it('does not call an old finding new because an added one is on the same line', async () => {
@@ -215,7 +235,7 @@ describe('a diff whose base version could not be fully read', () => {
     const [report, summary] = reports(d)
     expect(report).toContain('Check fails — 1 new violation(s)')
     expect(summary).toContain('**Check fails**: 1 new violation(s)')
-    for (const text of [report, summary]) expect(text).toMatch(/Equall could not tell whether (1 finding was|\d+ findings were) new\./)
+    for (const text of [report, summary]) expect(text).toContain('Equall could not tell whether 1 finding was new.')
   })
 })
 
@@ -231,6 +251,7 @@ describe('a diff that compares as before', () => {
     const d = await change(before === null ? {} : { 'A.tsx': before }, { 'A.tsx': after })
     expect(exit(d)).toBe(code)
     expect(d.dating).toEqual({ undated: new Set(), baseSide: new Set() })
+    for (const report of reports(d)) expect(report).not.toMatch(/could be new/i)
     if (code === 1) expect(d.result.new_issues).not.toEqual([])
     else expect(d.result.legacy_issues).not.toEqual([])
   })

@@ -62,6 +62,10 @@ export function printDiffResult(raw: DiffScanResult, options: PrintDiffOptions, 
 
   const notBlocking = notBlockingText(raw, dating)
   if (notBlocking) console.log(`  ${GRAY}${notBlocking}${RESET}`)
+  if (dating.undated.size > 0) {
+    console.log(`  ${GRAY}Could be new:${RESET}`)
+    for (const i of dating.undated) printIssue(printable(i), `${GRAY}?${RESET}`)
+  }
   if (result.not_testable.length > 0) {
     // CSS, scripts and config can still affect accessibility (contrast, focus, behaviour):
     // name how many, with a few examples, and point to the rendered check. The full list is

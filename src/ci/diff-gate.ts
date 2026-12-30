@@ -148,6 +148,13 @@ function annotation(level: 'error' | 'warning' | 'notice', issue: EquallIssue, t
   return `::${level} ${props.join(',')}::${escapeData(`${issue.scanner_rule_id}: ${cleanMessage(issue.message)}${criteria}${reason}`)}`
 }
 
+// The findings of unknown age behind an entry, by rule and line ('' when none is visible). In the
+// annotation of the file, not one each: GitHub shows at most 10 warnings per step.
+const undatedList = (u: UncheckedFile, dating: DiffDating): string => {
+  const own = [...dating.undated].filter((i) => i.file_path === u.file_path && reportedBy(i).includes(u.scanner))
+  return own.length > 0 ? `: ${own.map((i) => (i.line != null ? `${i.scanner_rule_id} (line ${i.line})` : i.scanner_rule_id)).join(', ')}` : ''
+}
+
 // One annotation per finding the change introduced: counted ones at or above the gate are
 // errors, counted ones below it warnings, and review-only / advisory ones notices. Legacy
 // findings get none: they are debt, not something this change did.
@@ -166,7 +173,7 @@ export function formatAnnotations(result: DiffScanResult, failOn: Severity | nul
       (u) =>
         `::warning file=${escapeProperty(u.file_path)},title=${escapeProperty('Equall · File not fully checked')}::` +
         escapeData(dating.baseSide.has(u)
-          ? `${u.scanner} found issues in this file, but Equall could not tell whether they were new (${reasonText(u, dating)}). These findings do not block this check.`
+          ? `${u.scanner} found issues in this file, but Equall could not tell whether they were new (${reasonText(u, dating)}). These findings do not block this check${undatedList(u, dating)}.`
           : `${u.scanner} could not fully analyse this file (${u.reason}). A passing check may still miss new findings here.`),
     ),
   ]
@@ -201,6 +208,7 @@ export function formatStepSummary(result: DiffScanResult, base: string, failOn: 
     ...result.new_review_only.map((i) => row(i, 'to review')),
     ...result.new_advisory.map((i) => row(i, 'advisory')),
     ...(result.new_ignored ?? []).map((i) => row(i, 'silenced')),
+    ...[...dating.undated].map((i) => row(i, 'could be new')),
   ]
   const lines = [`### Equall: changes since ${md(base)}`, '', md(formatDiffGuardrail(result)), '', verdict, '']
   if (rows.length > 0) {
