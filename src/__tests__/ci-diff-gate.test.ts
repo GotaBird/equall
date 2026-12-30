@@ -138,7 +138,7 @@ describe('what the reports say about findings that do not block and files not fu
     const r = result({ legacy_issues: undated(1), unchecked: [entry('a.html', 'limit_reached'), entry('big.html', 'limit_reached')] })
     expect(formatAnnotations(r, 'minor')).toEqual([
       '::warning file=a.html,title=Equall · File not fully checked::axe-core could not fully analyse this file (limit_reached). A passing check may still miss new findings here.',
-      '::warning file=big.html,title=Equall · File not fully checked::axe-core found issues in this file, but Equall could not tell whether they were new (limit_reached). These findings do not block this check.',
+      '::warning file=big.html,title=Equall · File not fully checked::axe-core found issues in this file, but Equall could not tell whether they were new (limit_reached in the base version). These findings do not block this check.',
     ])
   })
 

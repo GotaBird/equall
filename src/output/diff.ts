@@ -1,7 +1,7 @@
 import type { EquallIssue, Severity } from '../types.js'
 import type { DiffDating, DiffScanResult } from '../diff-scan.js'
 import { countUncheckedFiles, formatDiffGuardrail } from '../diff-scan.js'
-import { changedFilesText, crashedFiles, crashText, gatingIssues, notBlockingText, uncheckedMeaning, uncheckedText } from '../ci/diff-gate.js'
+import { changedFilesText, crashedFiles, crashText, datingOf, gatingIssues, notBlockingText, reasonText, uncheckedMeaning, uncheckedText } from '../ci/diff-gate.js'
 import { BOLD, GRAY, RESET, RED, YELLOW, GREEN, setColorEnabled } from './color.js'
 import { printable, printableText } from './printable.js'
 import { cleanMessage, ignoredWhy } from './terminal.js'
@@ -22,7 +22,7 @@ function printIssue(i: EquallIssue, marker: string): void {
 
 // The diff-mode report: what this change introduced, what it left untouched, and whether the
 // gate passes. It never says clean or done: legacy debt and untestable files are always named.
-export function printDiffResult(raw: DiffScanResult, options: PrintDiffOptions, dating?: DiffDating): void {
+export function printDiffResult(raw: DiffScanResult, options: PrintDiffOptions, dating: DiffDating = datingOf(raw)): void {
   setColorEnabled(options.color ?? true)
   // The verdict and the counts come from `raw`: two file names can print the same.
   const result = printable(raw)
@@ -75,7 +75,7 @@ export function printDiffResult(raw: DiffScanResult, options: PrintDiffOptions, 
     // A file a scanner did not fully check is a blind spot: never let a passing check hide it.
     console.log(`  ${YELLOW}Equall could not fully check ${changedFilesText(countUncheckedFiles(raw))}:${RESET}`)
     console.log(`  ${YELLOW}${uncheckedMeaning(raw, dating)}${RESET}`)
-    for (const u of result.unchecked) console.log(`    ${GRAY}${u.file_path} (${u.scanner}: ${u.reason})${RESET}`)
+    result.unchecked.forEach((u, n) => console.log(`    ${GRAY}${u.file_path} (${u.scanner}: ${reasonText(raw.unchecked[n], dating)})${RESET}`))
   }
   if (result.excluded.length > 0) {
     console.log(`  ${GRAY}Skipped like a full scan (tests, stories, builds): ${result.excluded.length} file(s)${RESET}`)

@@ -68,7 +68,7 @@ const reportedBy = (i: EquallIssue): string[] => i.scanners ?? [i.scanner]
 // The dating of a result that comes without it, from what the result shows: only a limit is
 // recognised. A scanner left out of the new version has no finding there, so one with a finding
 // was left out of the base version.
-function datingOf(result: DiffScanResult): DiffDating {
+export function datingOf(result: DiffScanResult): DiffDating {
   const left = (result.unchecked ?? []).filter((u) => u.reason === OVER_LIMIT_REASON)
   const isLeft = (i: EquallIssue, scanner: string) => left.some((u) => u.scanner === scanner && u.file_path === i.file_path)
   return {
@@ -76,6 +76,10 @@ function datingOf(result: DiffScanResult): DiffDating {
     baseSide: new Set(left.filter((u) => result.legacy_issues.some((i) => i.file_path === u.file_path && reportedBy(i).includes(u.scanner)))),
   }
 }
+
+// The reason of an entry, and which version of the file it is about when that is not the new one.
+export const reasonText = (u: UncheckedFile, dating: DiffDating): string =>
+  dating.baseSide.has(u) ? `${u.reason} in the base version` : u.reason
 
 // The findings that do not block, said the same way in the terminal and in the job summary
 // ('' when none).
@@ -162,7 +166,7 @@ export function formatAnnotations(result: DiffScanResult, failOn: Severity | nul
       (u) =>
         `::warning file=${escapeProperty(u.file_path)},title=${escapeProperty('Equall · File not fully checked')}::` +
         escapeData(dating.baseSide.has(u)
-          ? `${u.scanner} found issues in this file, but Equall could not tell whether they were new (${u.reason}). These findings do not block this check.`
+          ? `${u.scanner} found issues in this file, but Equall could not tell whether they were new (${reasonText(u, dating)}). These findings do not block this check.`
           : `${u.scanner} could not fully analyse this file (${u.reason}). A passing check may still miss new findings here.`),
     ),
   ]
@@ -204,7 +208,7 @@ export function formatStepSummary(result: DiffScanResult, base: string, failOn: 
   }
   if ((result.unchecked ?? []).length > 0) {
     lines.push(`**Changed ${countUncheckedFiles(result) === 1 ? 'file' : 'files'} Equall could not fully check:**`, '', uncheckedMeaning(result, dating), '')
-    for (const u of result.unchecked) lines.push(`- ${code(u.file_path)}: ${u.scanner} (${u.reason})`)
+    for (const u of result.unchecked) lines.push(`- ${code(u.file_path)}: ${u.scanner} (${reasonText(u, dating)})`)
     lines.push('')
   }
   const notBlocking = notBlockingText(result, dating)

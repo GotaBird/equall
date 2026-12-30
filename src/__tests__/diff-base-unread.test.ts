@@ -128,8 +128,10 @@ describe('a diff whose base version could not be fully read', () => {
       expect(report).toContain('Equall could not tell whether some findings were new.')
       expect(report).not.toContain('may have been missed')
     }
+    expect(reports(d)[0]).toContain('A.tsx (eslint-jsx-a11y: parse_error in the base version)')
+    expect(reports(d)[1]).toContain('- `A.tsx`: eslint-jsx-a11y (parse_error in the base version)')
     expect(formatAnnotations(d.result, 'minor', d.dating)).toEqual([
-      '::warning file=A.tsx,title=Equall · File not fully checked::eslint-jsx-a11y found issues in this file, but Equall could not tell whether they were new (parse_error). These findings do not block this check.',
+      '::warning file=A.tsx,title=Equall · File not fully checked::eslint-jsx-a11y found issues in this file, but Equall could not tell whether they were new (parse_error in the base version). These findings do not block this check.',
     ])
   })
 
