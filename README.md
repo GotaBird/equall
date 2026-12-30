@@ -36,7 +36,7 @@ Equall sits in that gap. It wraps existing open-source scanners and adds what th
 
 - **Aggregator, not a reinventor** — wraps axe-core, eslint-plugin-jsx-a11y, readability, and more. We don't rewrite the rules; we unify and deduplicate their results.
 - **Framework-aware** — scans HTML, JSX/TSX, Vue, Svelte, and **Astro**. axe-core reads them all; the jsx-a11y lint rules run on JSX, TSX and Astro only, so a click handler without keyboard support is not detected in HTML, Vue or Svelte. In Vue and Svelte, missing names, labels and text alternatives can be counted; most other findings, such as invalid ARIA, are listed for review.
-- **Per-criterion verdicts** — for every WCAG success criterion of your target level: `Supports (automated)`, `Does not support`, or `Not evaluated`. `Supports (automated)` means that the automated checks ran and counted no failure. Findings to review can still exist on that criterion. It is not given when a file could not be checked for that criterion, unless the scanner concerned failed on every file (see `scanner_failures`). It's the backbone of the report; the [verdict reference](https://equallscan.com/docs/verdicts) says exactly what each claims — and what it doesn't.
+- **Per-criterion verdicts** — for every WCAG success criterion of your target level: `Supports (automated)`, `Does not support`, or `Not evaluated`. `Supports (automated)` means that the automated checks ran and counted no failure. Findings to review can still exist on that criterion. It is not given when a file could not be checked for that criterion. It's the backbone of the report; the [verdict reference](https://equallscan.com/docs/verdicts) says exactly what each claims — and what it doesn't.
 - **Score is a trend, not a grade** — a 0–100 number to watch move over time. It certifies nothing.
 - **Speaks the legal standard** — `--standard wcag21` renders the WCAG 2.1 AA view cited by the EU Web Accessibility Directive / EN 301 549; `wcag22` is the default. Same scan, same score — only the criteria set changes.
 - **Honest about coverage** — automation covers a subset; the rest is `Not evaluated` (needs a rendered check or manual review). Page-level rules (landmarks, skip link, `<html lang>`) are reported as "not verifiable on this scan" when you scan components or partials — not as false violations.
@@ -110,7 +110,8 @@ equall scan . --diff main --working-tree
 `--working-tree` compares `<base>` with the files on disk instead of the last commit:
 modified and staged files are read as they are, untracked files count as added (files
 `.gitignore` excludes are skipped), deleted files are ignored. The JSON result carries
-`"working_tree": true`. `--fail-on` and the exit codes work the same way.
+`"working_tree": true`. `--fail-on` and the exit codes work the same way. Git filters set in your
+configuration apply first, as in `git diff`: a change that a filter removes is not reported.
 
 Exit codes: `0` no new violation at the threshold, `1` the change introduced one, `2` the check
 could not run or be completed (invalid option, base not found, shallow clone, a scanner that

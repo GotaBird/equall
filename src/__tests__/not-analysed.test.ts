@@ -109,6 +109,21 @@ describe('automated passes', () => {
     expect(verdict('1.4.3').reason).not.toContain('`unchecked`')
   })
 
+  it.each([
+    ['a lint rule throws on the only file', { 'Odd.tsx': ODD }],
+    ['the only file of the lint rules is an Astro file they cannot check', { 'Card.astro': '---\nconst title = "a"\n---\n<Card {title} />', 'ok.html': '<p>ok</p>' }],
+  ])('are not given by the other scanner alone when %s', async (_, files) => {
+    const r = await scan(files as Record<string, string>)
+    const verdict = (id: string) => r.criterion_conformance!.find((c) => c.criterion === id)!
+    expect(r.scanner_failures).toEqual(['eslint-jsx-a11y'])
+    // Both scanners cover 4.1.2.
+    expect(verdict('4.1.2')).toMatchObject({ verdict: 'not_tested_assisted', reason: expect.stringContaining('`unchecked`') })
+    expect(r.summary.criteria_tested).not.toContain('4.1.2')
+    // Only axe-core covers 2.2.2, only the lint rules cover 2.4.3.
+    expect(verdict('2.2.2').verdict).toBe('pass_automated')
+    expect(verdict('2.4.3').verdict).toBe('not_tested_manual')
+  })
+
   it('are not given on a page too deep for axe-core', async () => {
     const r = await scan({ 'deep.html': '<main><img src="a.png">' + '<div>'.repeat(3000) + '</main>' })
     expect(passed(r)).not.toContain('1.1.1')
