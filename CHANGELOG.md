@@ -34,7 +34,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   version has a syntax error, a violation added in the same change to that file can pass `--fail-on`.
   When both versions fail for the same reason, findings are still compared, and an old one can be
   reported as new. `unchecked_legacy` now also lists a file where the scanner failed on the earlier
-  version only, except for `limit_reached`.
+  version only, when that scanner reports a finding of unknown age in the new version (except for
+  `limit_reached`).
 - **A scanner that failed on every file no longer leaves a criterion marked as supported.** When two
   scanners cover a criterion and one of them could read none of its files, the criterion now reads
   `Not evaluated`, as it already did when that scanner missed only some files. Fewer criteria can read

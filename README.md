@@ -91,8 +91,9 @@ comment in the code (`equall-ignore`, `eslint-disable*`): the report lists it as
 the change, with the comment's reason. A lint comment silences the linter only, so when
 axe-core finds the same defect, its finding still counts and can block.
 
-On GitHub Actions, each new finding is annotated on its file and line. The base branch must
-be in the clone: use `actions/checkout` with `fetch-depth: 0`.
+On GitHub Actions, each new finding is annotated on its file and line. GitHub shows a limited number of
+annotations per step: the terminal and the job summary list every finding that is new or could be new.
+The base branch must be in the clone: use `actions/checkout` with `fetch-depth: 0`.
 
 `--json-out <file>` writes the diff result to a file for a later step (an upload, a report)
 while keeping the terminal output, the annotations, the job summary and the exit code. The
@@ -157,8 +158,9 @@ one scan to the next, treat a missing finding as fixed only when `unchecked` has
 `file_path` and its `scanner` (any of its `scanners` for a merged finding). In a diff scan, when a
 scanner could not fully read the base version of a file (a syntax error, a crash, a limit) but read the
 new one, what it finds may be old. Unless another scanner can tell, it is not reported as new: the
-report names its rule and line under "Could be new", and the file is listed in `unchecked` with the
-reason. A finding silenced by a comment is listed by its file only. So when the base version has a
+terminal and the job summary list it as "could be new" with its rule and line, and the file is listed in
+`unchecked` with the reason. If a comment silences such a finding, it is in no list, `new_ignored`
+included: only its file is in `unchecked`. So when the base version has a
 syntax error, a violation added in the same change to that file can pass `--fail-on`. When both
 versions fail for the same reason, findings are still compared, and an old one can be reported as new.
 What a limit left out never fails
