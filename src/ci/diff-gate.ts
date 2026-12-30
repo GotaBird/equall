@@ -1,9 +1,10 @@
 import type { EquallIssue, Severity, UncheckedFile } from '../types.js'
 import { countNotFullyChecked } from '../coverage.js'
+import { OVER_LIMIT_REASON } from '../utils/limits.js'
 import type { DiffScanResult } from '../diff-scan.js'
 import { printableText } from '../output/printable.js'
 import { cleanMessage } from '../output/terminal.js'
-import { formatDiffGuardrail } from '../diff-scan.js'
+import { countUncheckedFiles, formatDiffGuardrail } from '../diff-scan.js'
 
 // CI gate for the diff scan: which base to compare against, whether the change fails the
 // check, and the GitHub Actions annotations that point at what it introduced. Pure functions,
@@ -62,10 +63,47 @@ export function crashText(result: DiffScanResult): string {
   return `a scanner failed on ${files.length} changed file(s) (${files.slice(0, 3).join(', ')}${files.length > 3 ? ', …' : ''}). Findings in them could not be evaluated: there may be new violations.`
 }
 
-// What a passing check must add when changed files were not fully checked ('' when none).
-export function uncheckedText(result: DiffScanResult): string {
-  const n = countNotFullyChecked(result.unchecked)
-  return n > 0 ? ` ${n} changed file(s) could not be fully checked: new violations in them may be missing.` : ''
+const reportedBy = (i: EquallIssue): string[] => i.scanners ?? [i.scanner]
+
+// True when the scanner did check the new version of the file and only the base version was left
+// out by a limit. A scanner left out of the new version has no finding there, and one that found
+// nothing is not listed for the base version (see runDiffScan): a finding tells the two apart.
+function notCompared(result: DiffScanResult, u: UncheckedFile): boolean {
+  return u.reason === OVER_LIMIT_REASON
+    && result.legacy_issues.some((i) => i.file_path === u.file_path && reportedBy(i).includes(u.scanner))
+}
+
+// The findings that do not block, said the same way in the terminal and in the job summary
+// ('' when none). One is of unknown age when none of its scanners could compare the file.
+export function notBlockingText(result: DiffScanResult): string {
+  const left = new Set((result.unchecked ?? []).filter((u) => u.reason === OVER_LIMIT_REASON).map((u) => `${u.scanner}\0${u.file_path}`))
+  const total = result.legacy_issues.length
+  if (total === 0) return ''
+  const unknown = result.legacy_issues.filter((i) => reportedBy(i).every((s) => left.has(`${s}\0${i.file_path}`))).length
+  const known = total - unknown
+  const what = known > 0 ? (unknown === 1 ? 'other finding' : 'others') : (unknown === 1 ? 'finding' : 'findings')
+  return [
+    known > 0 ? `${known} ${known === 1 ? 'finding' : 'findings'} existed before this change.` : '',
+    unknown > 0 ? `Equall could not tell whether ${unknown} ${what} ${unknown === 1 ? 'was' : 'were'} new.` : '',
+    total === 1 ? 'It does not block this check.' : known > 0 && unknown > 0 ? 'None of these findings block this check.' : 'None block this check.',
+  ].filter(Boolean).join(' ')
+}
+
+export const changedFilesText = (n: number): string => `${n} changed ${n === 1 ? 'file' : 'files'}`
+
+// What the files not fully checked mean for the findings: only what applies to them.
+export function uncheckedMeaning(result: DiffScanResult, unchecked: UncheckedFile[] = result.unchecked ?? []): string {
+  const compared = unchecked.map((u) => !notCompared(result, u))
+  if (!compared.includes(true)) return 'Equall could not tell whether some findings were new.'
+  if (!compared.includes(false)) return 'Some findings may have been missed.'
+  return 'Some findings may have been missed, or Equall could not tell whether they were new.'
+}
+
+// What a passing check must add when changed files were not fully checked ('' when none). It
+// explains itself where it is read before the list of files (the job summary), not after it.
+export function uncheckedText(result: DiffScanResult, explained = false): string {
+  const counted = (result.unchecked ?? []).filter((u) => countNotFullyChecked([u]) > 0)
+  return counted.length > 0 ? ` Equall could not fully check ${changedFilesText(countNotFullyChecked(counted))}.${explained ? '' : ` ${uncheckedMeaning(result, counted)}`}` : ''
 }
 
 // With --fail-on: 1 when the change introduced a counted violation at or above it, 2 when none
@@ -119,8 +157,10 @@ export function formatAnnotations(result: DiffScanResult, failOn: Severity | nul
     ...(result.new_ignored ?? []).map((i) => annotation('notice', i, 'Equall · silenced in this change (not counted)')),
     ...(result.unchecked ?? []).map(
       (u) =>
-        `::warning file=${escapeProperty(u.file_path)},title=${escapeProperty('Equall · not checked')}::` +
-        escapeData(`${u.scanner} could not analyse this file (${u.reason}): its findings are unknown, and a passing check says nothing about them.`),
+        `::warning file=${escapeProperty(u.file_path)},title=${escapeProperty('Equall · File not fully checked')}::` +
+        escapeData(notCompared(result, u)
+          ? `${u.scanner} found issues in this file, but Equall could not tell whether they were new (${u.reason}). These findings do not block this check.`
+          : `${u.scanner} could not fully analyse this file (${u.reason}). A passing check may still miss new findings here.`),
     ),
   ]
 }
@@ -160,10 +200,11 @@ export function formatStepSummary(result: DiffScanResult, base: string, failOn: 
     lines.push('| | Severity | Where | Rule | WCAG | Message |', '|---|---|---|---|---|---|', ...rows, '')
   }
   if ((result.unchecked ?? []).length > 0) {
-    lines.push('**Not checked** (the scanner could not analyse these files):', '')
+    lines.push(`**Changed ${countUncheckedFiles(result) === 1 ? 'file' : 'files'} Equall could not fully check:**`, '', uncheckedMeaning(result), '')
     for (const u of result.unchecked) lines.push(`- ${code(u.file_path)}: ${u.scanner} (${u.reason})`)
     lines.push('')
   }
-  if (result.summary.legacy_count > 0) lines.push(`${result.summary.legacy_count} finding(s) in the changed files already existed: not blocking.`, '')
+  const notBlocking = notBlockingText(result)
+  if (notBlocking) lines.push(notBlocking, '')
   return lines.join('\n')
 }

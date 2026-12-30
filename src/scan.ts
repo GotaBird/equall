@@ -1,6 +1,6 @@
 import { parserNotice } from './utils/parsers.js'
 import { resolve } from 'node:path'
-import { discoverFiles, fileTypeForPath, sanitizeVirtualPath } from './discover.js'
+import { discoverFiles, fileTypeForPath, sanitizeVirtualPath, type UnreadFile } from './discover.js'
 import { getAvailableScanners } from './scanners/index.js'
 import { computeScanResult } from './scoring/score.js'
 import { computeCoverage, honestTestedCriteria, withUncheckedFiles } from './coverage.js'
@@ -9,6 +9,7 @@ import { computeConfidenceFlags } from './confidence/index.js'
 import { getCriteriaForStandardLevel } from './wcag-catalog.js'
 import { identified } from './utils/fingerprint.js'
 import { errorText } from './utils/error-text.js'
+import { countOutOfTime, fileLimitText, neverStarted, OVER_LIMIT_REASON, startTimeLimit, TIME_LIMIT_MS } from './utils/limits.js'
 import { trimCommentEnd } from './utils/text-trim.js'
 import { isDocumentUnit } from './utils/html-extract.js'
 import { clearVueTemplateCache, hasNonHtmlTemplate, vueTemplateParseFailed, vueRawTextSwallow } from './utils/vue-template.js'
@@ -41,6 +42,10 @@ export interface RunScanOptions {
   // dedup on identical markup), so running them before the comparison hides copies and can
   // fire on one side only.
   keepOccurrences?: boolean
+  // Leave out the files that are too large to be checked in a reasonable time, and stop starting
+  // new files once the time limit is reached (default true). What is left out is in `unchecked`.
+  limits?: boolean
+  timeLimitMs?: number               // Default 10 minutes. Not used with `limits: false`
 }
 
 // Build FileEntry[] from caller-supplied buffers, mirroring what discoverFiles
@@ -102,6 +107,9 @@ export async function runScan(options: RunScanOptions = {}): Promise<ScanResult>
 }
 
 async function scan(options: RunScanOptions): Promise<ScanResult> {
+  if (options.timeLimitMs !== undefined && !(Number.isFinite(options.timeLimitMs) && options.timeLimitMs >= 0)) {
+    throw new Error(`Invalid timeLimitMs "${options.timeLimitMs}". Use a number of milliseconds, 0 or more, or \`limits: false\` for no limit.`)
+  }
   const rootPath = resolve(options.path ?? process.cwd())
   const startTime = Date.now()
 
@@ -119,10 +127,18 @@ async function scan(options: RunScanOptions): Promise<ScanResult> {
 
   // 1. Get files — from in-memory buffers (T1.1) or by discovering them on disk.
   const inMemory = options.files != null
-  const unread: Pick<FileEntry, 'path' | 'type'>[] = []
-  const files = inMemory
+  const unread: UnreadFile[] = []
+  const limits = options.limits !== false
+  const found = inMemory
     ? buildFileEntries(options.files!, rootPath)
-    : await discoverFiles(rootPath, scanOptions, diagnostics, unread)
+    : await discoverFiles(rootPath, scanOptions, diagnostics, unread, limits)
+  const files = !limits ? found : found.filter((file) => {
+    const over = fileLimitText(file.content, file.type)
+    if (over === null) return true
+    unread.push({ path: file.path, type: file.type, reason: OVER_LIMIT_REASON })
+    diagnostics.push(`[limits] ${file.path} was not checked: ${over}`)
+    return false
+  })
 
   // 1b. File-based route detection — disk mode only (a buffer has no project tree to
   // derive routes from). Runs BEFORE the early returns: a Pages-Router project of plain
@@ -135,7 +151,7 @@ async function scan(options: RunScanOptions): Promise<ScanResult> {
     diagnostics.push('[routes] skipped for in-memory input — no project tree to derive routes from.')
   }
 
-  // A file that could not be read was still found: it counts, and is listed in `unchecked`.
+  // A file that could not be read, or is over a limit, was still found: it counts, and is listed in `unchecked`.
   const fileCount = files.length + unread.length
   if (fileCount === 0) {
     const result = computeScanResult([], 0, [], Date.now() - startTime, scanOptions.wcag_level)
@@ -156,6 +172,7 @@ async function scan(options: RunScanOptions): Promise<ScanResult> {
   const unchecked: UncheckedFile[] = []
   const recorded: NonNullable<ScanContext['analysed']> = []
   const scanContext: ScanContext = { root_path: rootPath, files, options: scanOptions, in_memory: inMemory, diagnostics, unchecked, analysed: recorded }
+  if (limits) startTimeLimit(scanContext, options.timeLimitMs ?? TIME_LIMIT_MS)
 
   const scannerResults = await Promise.allSettled(
     scanners.map(async (scanner) => {
@@ -199,7 +216,7 @@ async function scan(options: RunScanOptions): Promise<ScanResult> {
 
   for (const scanner of scanners) {
     for (const file of unread) {
-      if (scanner.fileTypes.includes(file.type)) unchecked.push({ scanner: scanner.name, file_path: file.path, reason: 'read_error' })
+      if (scanner.fileTypes.includes(file.type)) unchecked.push({ scanner: scanner.name, file_path: file.path, reason: file.reason })
     }
   }
 
@@ -207,10 +224,13 @@ async function scan(options: RunScanOptions): Promise<ScanResult> {
   const analysed = recorded.filter((a) => !failedScanners.has(a.scanner))
   const analysing = new Set(analysed.map((a) => a.scanner))
 
+  // Past the time limit, a file no scanner started is not read by the steps below either.
+  const started = files.filter((f) => !neverStarted(scanContext, f.path))
+
   // 4b. Vue files the template parser could not read were extracted by the first-template
   // fallback, which can miss part of the markup: never present them as fully checked.
   const vueReaders = scannersUsed.map((s) => s.name).filter((name) => scanners.find((sc) => sc.name === name)?.fileTypes.includes('vue'))
-  for (const file of files) {
+  for (const file of started) {
     if (file.type !== 'vue' || !vueTemplateParseFailed(file.content)) continue
     // A template in another language is not read at all: that is a skip, not a failure.
     const skipped = hasNonHtmlTemplate(file.content)
@@ -219,14 +239,14 @@ async function scan(options: RunScanOptions): Promise<ScanResult> {
       ? `[vue] ${file.path} skipped: its template is not written in HTML`
       : `[vue] ${file.path}: the template could not be parsed; it was read with a fallback that may miss part of the markup`)
   }
-  for (const file of files) {
+  for (const file of started) {
     if (file.type === 'vue' && vueReaders.includes('axe-core') && vueRawTextSwallow(file.content)) {
       diagnostics.push(`[vue] ${file.path}: a self-closing raw-text element (e.g. <textarea />) makes the markup after it unreadable to axe-core; write its end tag to have it checked`)
     }
   }
 
   // Same for JSX files: the fallback only sees the first returned markup.
-  for (const file of files) {
+  for (const file of started) {
     if ((file.type !== 'jsx' && file.type !== 'tsx') || !file.content.includes('<') || jsxMarkup(file.content, file.type) !== null) continue
     // axe-core is the only one that reads this markup; the lint scanner reports its own errors.
     if (!scannersUsed.some((s) => s.name === 'axe-core')) break
@@ -245,7 +265,7 @@ async function scan(options: RunScanOptions): Promise<ScanResult> {
   // post-filter, after dedup (honest counts) and before ignores (an equall-ignore on a
   // reclassified issue is a harmless no-op, ignored_count stays meaningful). Reclassified
   // issues leave `issues` entirely and surface in coverage.reclassified (step 10).
-  const fragmentByPath = new Map(files.map((f) => [f.path, !isDocumentUnit(f.content, f.type)]))
+  const fragmentByPath = new Map(started.map((f) => [f.path, !isDocumentUnit(f.content, f.type)]))
   const { kept, reclassified } = partitionPageLevelIssues(
     deduped,
     (path) => fragmentByPath.get(path) ?? true // unknown path → conservative: fragment
@@ -315,9 +335,12 @@ async function scan(options: RunScanOptions): Promise<ScanResult> {
   result.standard = scanOptions.standard ?? 'wcag22'
 
   // 13. Alt-quality confidence flags — an ADVISORY over the raw file contents. Runs
-  // after the score + verdicts and only reads `files`, so it cannot alter any of them. Always
+  // after the score + verdicts and only reads the files, so it cannot alter any of them. Always
   // attached ([] when none) for a stable JSON shape.
-  result.confidence_flags = confidenceFlags(files, diagnostics)
+  result.confidence_flags = confidenceFlags(started, diagnostics)
+
+  const late = countOutOfTime(scanContext)
+  if (late > 0) diagnostics.push(`[limits] the time limit was reached: ${late} ${late === 1 ? 'file was' : 'files were'} not fully checked`)
 
   const notice = parserNotice()
   if (notice) diagnostics.push(notice)

@@ -11,6 +11,7 @@ import type {
   FileType,
 } from '../types.js'
 import { errorText } from '../utils/error-text.js'
+import { outOfTime } from '../utils/limits.js'
 import { SOURCE_OFFSET_MARKER } from '../utils/vue-template.js'
 import { extractHtml, wrapFragment, FRAGMENT_PREFIX } from '../utils/html-extract.js'
 import { withoutIdScopes } from '../utils/jsx-markup.js'
@@ -229,6 +230,7 @@ export class AxeScanner implements ScannerAdapter {
 
 
     for (const file of scannableFiles) {
+      if (outOfTime(context, this.name, file.path)) continue
       try {
         const componentSource = file.type !== 'html'
         const html = extractHtml(file.content, file.type, { markUnverifiable: componentSource })

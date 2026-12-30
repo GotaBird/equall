@@ -309,11 +309,11 @@ describe.skipIf(process.platform === 'win32' || process.getuid?.() === 0)('a fil
       expect(r.unchecked).toContainEqual({ scanner: 'axe-core', file_path: 'locked.html', reason: 'read_error' })
       expect(r.not_testable).toEqual([])
       expect(computeDiffExitCode(r, 'minor')).toBe(0)
-      expect(formatStepSummary(r, 'main', 'minor')).toContain('1 changed file(s) could not be fully checked')
+      expect(formatStepSummary(r, 'main', 'minor')).toContain('Equall could not fully check 1 changed file. Some findings may have been missed.')
       // One file, whatever the number of scanners that should have read it.
       expect(r.unchecked.length).toBeGreaterThan(1)
       const report = printed(() => printDiffResult(r, { base: 'main', failOn: null, color: false }))
-      expect(report).toContain('1 changed file(s) not checked')
+      expect(report).toContain('Equall could not fully check 1 changed file:')
       expect(report).toContain('· 1 not checked ·')
       // A disabled scanner is not said to have missed the file.
       const names = (d: typeof r) => d.unchecked.map((u) => u.scanner)
@@ -402,6 +402,30 @@ describe('a Vue template in another language in a project that has other files',
   })
 })
 
+describe('the lint rules on more files than one batch', () => {
+  it('lose only the file a rule throws on', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'equall-batches-'))
+    try {
+      const names = Array.from({ length: 105 }, (_, i) => `F${String(i).padStart(3, '0')}.tsx`)
+      for (const name of names) writeFileSync(join(dir, name), name === 'F003.tsx' ? ODD : BAD)
+      const r = await runScan({ path: dir, disableScanners: ['axe-core'] })
+      const found = new Set(r.issues.filter((i) => i.scanner === 'eslint-jsx-a11y').map((i) => i.file_path))
+      expect([...found].sort()).toEqual(names.filter((n) => n !== 'F003.tsx'))
+      expect(r.unchecked).toEqual([{ scanner: 'eslint-jsx-a11y', file_path: 'F003.tsx', reason: 'analysis_error' }])
+      expect(r.scanner_failures).toEqual([])
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  }, 60_000)
+})
+
+describe('a file with an inline lint configuration that a rule throws on', () => {
+  it('says that what the configuration silences could not be listed', async () => {
+    const r = await scan({ 'Odd.tsx': `/* eslint jsx-a11y/alt-text: "off" */\n${ODD}`, 'Bad.tsx': BAD })
+    expect(r.diagnostics!.some((d) => d.includes('Odd.tsx: findings turned off by an inline lint configuration comment could not be listed'))).toBe(true)
+  })
+})
+
 describe('the command line', () => {
   let dir: string
   const cli = (...args: string[]) => spawnSync(process.execPath, ['--import', 'tsx', join(process.cwd(), 'src/cli.ts'), 'scan', dir, ...args], { encoding: 'utf-8' })
@@ -458,7 +482,7 @@ describe('the diff check', () => {
     expect(r.unchecked).toHaveLength(1)
     expect(r.unchecked_legacy).toEqual(r.unchecked)
     expect(computeDiffExitCode(r, 'minor')).toBe(0)
-    expect(formatStepSummary(r, 'main', 'minor')).toContain('1 changed file(s) could not be fully checked')
+    expect(formatStepSummary(r, 'main', 'minor')).toContain('Equall could not fully check 1 changed file. Some findings may have been missed.')
   }, 60_000)
 })
 

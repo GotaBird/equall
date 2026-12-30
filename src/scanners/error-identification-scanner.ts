@@ -6,6 +6,7 @@ import type {
   FileType,
 } from '../types.js'
 import { errorText } from '../utils/error-text.js'
+import { outOfTime } from '../utils/limits.js'
 import { extractHtml } from '../utils/html-extract.js'
 
 export class ErrorIdentificationScanner implements ScannerAdapter {
@@ -26,6 +27,7 @@ export class ErrorIdentificationScanner implements ScannerAdapter {
     const allIssues: EquallIssue[] = []
 
     for (const file of scannableFiles) {
+      if (outOfTime(context, this.name, file.path)) continue
       try {
         const html = extractHtml(file.content, file.type)
         if (!html.trim()) continue

@@ -55,7 +55,8 @@ program
   .option('--show-review', "List findings static analysis can't confirm (not counted; hidden by default, always in --json)")
   .option('--no-color', 'Disable colored output (also off when NO_COLOR is set or output is not a terminal; FORCE_COLOR forces it on)')
   .option('--no-readability', 'Disable readability (Flesch-Kincaid) scanner — English-only, experimental')
-  .option('--min-score <n>', 'CI gate: exit 1 if the score is below <n> (0-100). Omit to always exit 0 on a successful scan')
+  .option('--no-limits', 'Also check the files over the size limits (2 MB, 10,000 tags, 2,000 for Astro), with no time limit. Can be very slow')
+  .option('--min-score <n>', 'CI gate: exit 1 if the score is below <n> (0-100). Omit to always exit 0 on a successful scan. The score covers only the files that were checked (see --no-limits)')
   .option('--diff [base]', 'Report only what changed since <base> (a git ref). With no value, the pull request target branch is read from GitHub Actions, GitLab CI or Azure Pipelines')
   .option('--fail-on <severity>', 'With --diff: exit 1 if the change introduces a violation at <severity> or above (critical, serious, moderate, minor)')
   .option('--working-tree', 'With --diff: compare <base> with the working tree (modified, staged and untracked files) instead of the last commit')
@@ -76,7 +77,7 @@ Examples:
 
 Supported files: .html .htm .jsx .tsx .vue .svelte .astro
 `)
-  .action(async (path: string, opts: { level: string; standard?: string; include?: string[]; exclude?: string[]; json?: boolean; jsonOut?: string; showIgnored?: boolean; verbose?: boolean; all?: boolean; showManual?: boolean; showReview?: boolean; readability?: boolean; color?: boolean; minScore?: string; diff?: string | true; failOn?: string; workingTree?: boolean }) => {
+  .action(async (path: string, opts: { level: string; standard?: string; include?: string[]; exclude?: string[]; json?: boolean; jsonOut?: string; showIgnored?: boolean; verbose?: boolean; all?: boolean; showManual?: boolean; showReview?: boolean; limits?: boolean; readability?: boolean; color?: boolean; minScore?: string; diff?: string | true; failOn?: string; workingTree?: boolean }) => {
     const level = opts.level.toUpperCase() as WcagLevel
     if (!['A', 'AA', 'AAA'].includes(level)) {
       console.error(`Invalid level "${opts.level}". Use A, AA, or AAA.`)
@@ -132,6 +133,7 @@ Supported files: .html .htm .jsx .tsx .vue .svelte .astro
         include: opts.include,
         exclude: opts.exclude,
         disableScanners: opts.readability === false ? ['readability'] : [],
+        limits: opts.limits,
       })
 
       spinner?.stop()
@@ -309,7 +311,7 @@ function exitWithGate(result: ScanResult, minScore: number | null): Promise<neve
 async function runDiffCommand(
   path: string,
   level: WcagLevel,
-  opts: { json?: boolean; jsonOut?: string; color?: boolean; minScore?: string; diff?: string | true; failOn?: string; readability?: boolean; workingTree?: boolean },
+  opts: { json?: boolean; jsonOut?: string; color?: boolean; minScore?: string; diff?: string | true; failOn?: string; readability?: boolean; workingTree?: boolean; limits?: boolean },
 ): Promise<void> {
   const fail = (message: string): never => {
     console.error(`\n  Error: ${printableText(message)}\n`)
@@ -335,7 +337,7 @@ async function runDiffCommand(
   const scope = opts.workingTree ? ' (working tree)' : ''
   const spinner = opts.json ? null : ora({ text: `Scanning changes since ${base}${scope}`, indent: 2 }).start()
   try {
-    const result = await runDiffScan({ base, cwd: resolve(path), level, disableScanners: opts.readability === false ? ['readability'] : [], ...(opts.workingTree ? { workingTree: true } : {}) })
+    const result = await runDiffScan({ base, cwd: resolve(path), level, disableScanners: opts.readability === false ? ['readability'] : [], limits: opts.limits, ...(opts.workingTree ? { workingTree: true } : {}) })
     spinner?.stop()
     if (opts.json) {
       console.log(JSON.stringify(result, null, 2))

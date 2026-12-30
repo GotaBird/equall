@@ -1,8 +1,12 @@
-import { readFile } from 'node:fs/promises'
+import { readFile, stat } from 'node:fs/promises'
 import { resolve, extname } from 'node:path'
 import { normalize as posixNormalize } from 'node:path/posix'
+import { OVER_LIMIT_REASON, sizeLimitText } from './utils/limits.js'
 import { listTree } from './utils/tree-files.js'
-import type { FileEntry, FileType, ScanOptions } from './types.js'
+import type { FileEntry, FileType, ScanOptions, UncheckedFile } from './types.js'
+
+// A file that was found and not handed to the scanners, and why.
+export type UnreadFile = Pick<FileEntry, 'path' | 'type'> & Pick<UncheckedFile, 'reason'>
 
 // Map file extensions to our FileType
 const EXT_MAP: Record<string, FileType> = {
@@ -91,7 +95,8 @@ export async function discoverFiles(
   rootPath: string,
   options: ScanOptions,
   diagnostics?: string[],
-  unread?: Pick<FileEntry, 'path' | 'type'>[], // filled with the files that could not be read
+  unread?: UnreadFile[], // filled with the files that could not be read
+  limits = true,         // leave out the files over the size limit, without reading them
 ): Promise<FileEntry[]> {
   const includePatterns = options.include_patterns.length > 0
     ? options.include_patterns
@@ -115,6 +120,12 @@ export async function discoverFiles(
   for (const relativePath of [...paths].sort()) {
     const absolutePath = resolve(rootPath, relativePath)
     try {
+      const over = limits ? sizeLimitText((await stat(absolutePath)).size) : null
+      if (over) {
+        unread?.push({ path: relativePath, type: fileTypeForPath(relativePath), reason: OVER_LIMIT_REASON })
+        diagnostics?.push(`[limits] ${relativePath} was not checked: ${over}`)
+        continue
+      }
       const content = await readFile(absolutePath, 'utf-8')
       const type = fileTypeForPath(relativePath)
 
@@ -127,7 +138,7 @@ export async function discoverFiles(
     } catch (error) {
       // The other files are still scanned, and the result says that this one was not.
       const code = (error as NodeJS.ErrnoException).code
-      unread?.push({ path: relativePath, type: fileTypeForPath(relativePath) })
+      unread?.push({ path: relativePath, type: fileTypeForPath(relativePath), reason: 'read_error' })
       diagnostics?.push(`[discovery] ${relativePath} could not be read and was not checked${code ? ` (${code})` : ''}`)
     }
   }

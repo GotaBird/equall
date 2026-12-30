@@ -1,3 +1,4 @@
+import { OVER_LIMIT_REASON } from '../utils/limits.js'
 import type { ScanResult, EquallIssue, Severity, WcagLevel, WcagStandard, ConformanceVerdict } from '../types.js'
 import { getCriteriaForStandardLevel, getCriterion } from '../wcag-catalog.js'
 import { countNotFullyChecked } from '../coverage.js'
@@ -248,9 +249,22 @@ export function printResult(raw: ScanResult, options: PrintOptions = {}): void {
   if (partial > 0) {
     console.log(`  ${YELLOW}${partial} of ${result.summary.files_scanned} ${result.summary.files_scanned === 1 ? 'file' : 'files'} could not be fully checked${unreadText(result)}: findings may be missing from the score and from the verdicts.${RESET}`)
   }
+  const limited = leftOutText(raw, noScore === null)
+  if (limited) console.log(`  ${YELLOW}${limited}${RESET}`)
   console.log(`  ${verdict.failing > 0 ? RED : GRAY}${verdict.line}${RESET}`)
   console.log()
   printSupportSummary(result, target, options)
+}
+
+// A limit is a choice the user can undo, and it can raise the score: say both ('' when no file
+// was left out).
+function leftOutText(result: ScanResult, scored: boolean): string {
+  const n = new Set((result.unchecked ?? []).filter((u) => u.reason === OVER_LIMIT_REASON).map((u) => u.file_path)).size
+  if (n === 0) return ''
+  const files = `${n} ${n === 1 ? 'file' : 'files'}`
+  return scored
+    ? `The score covers only what was checked: a limit left out all or part of ${files}. Run with --no-limits to lift the limits.`
+    : `A limit left out all or part of ${files}. Run with --no-limits to lift the limits.`
 }
 
 // How many of them could not be read at all.

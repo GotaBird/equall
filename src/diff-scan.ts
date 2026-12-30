@@ -8,6 +8,7 @@ import { fileTypeForPath, isDefaultExcluded } from './discover.js'
 import { isBeyondTarget } from './scoring/score.js'
 import { gitEnvironment } from './utils/git-env.js'
 import { gitProgram } from './utils/git-path.js'
+import { fileLimitText, OUT_OF_TIME_REASON, OVER_LIMIT_REASON, TIME_LIMIT_MS } from './utils/limits.js'
 import { isInTree } from './utils/tree-files.js'
 import type { EquallIssue, UncheckedFile, WcagLevel } from './types.js'
 
@@ -26,6 +27,9 @@ export interface DiffScanOptions {
   cwd?: string                 // Repo root (default process.cwd())
   level?: WcagLevel            // WCAG target, forwarded to scanBuffer (default 'AA')
   disableScanners?: string[]   // Scanner names to skip, forwarded to scanBuffer
+  // Leave out the files over the limits (default true), forwarded to scanBuffer. The time limit
+  // covers the whole diff, both versions of every file.
+  limits?: boolean
 }
 
 // Diff-aware result: only the new violations are surfaced. `legacy` is surfaced for honesty (it
@@ -42,7 +46,9 @@ export interface DiffScanResult {
   new_issues: EquallIssue[]
   new_review_only: EquallIssue[] // Introduced, but static analysis can't confirm them (review_only)
   new_advisory: EquallIssue[]    // Introduced best-practice or above-target findings (never counted)
-  legacy_issues: EquallIssue[] // Findings in changed files that already existed at base (any kind)
+  // Findings in changed files that already existed at base (any kind), or that could not be
+  // compared because the base version was left out by a limit: those files are in `unchecked` too.
+  legacy_issues: EquallIssue[]
   // Ignored findings (a lint directive, an inline lint configuration, equall-ignore) the change
   // added: head ignored occurrences beyond the base ignored occurrences of the same fingerprint.
   // Either a comment was added on an existing finding, or a violation was added together with
@@ -52,8 +58,11 @@ export interface DiffScanResult {
   new_ignored?: EquallIssue[]
   not_testable: string[]       // Changed files outside the scannable set
   excluded: string[]           // Changed files skipped like a full scan skips them (tests, stories, builds)
-  // Changed files a scanner could not check at HEAD (parse or analysis error). What that
-  // scanner would have found there is unknown, so a passing gate says nothing about them.
+  // Changed files a scanner did not check at HEAD (a file it could not read, parse or analyse,
+  // in a language it does not read, or left out by a limit). What it would have found is unknown,
+  // so a passing gate can miss new findings there.
+  // Also the files with findings whose base version was left out by a limit: what the change added
+  // is unknown.
   unchecked: UncheckedFile[]
   // Those of `unchecked` where the same scanner already failed on the base version of the file:
   // existing debt, so they never block. Optional for older consumers; runDiffScan always sets it.
@@ -393,7 +402,16 @@ export async function runDiffScan(options: DiffScanOptions): Promise<DiffScanRes
 
   // Compare occurrence by occurrence, then fold the classified head issues (foldClassified).
   const disableScanners = options.disableScanners ?? []
-  const scanOptions = { level, disableScanners, keepOccurrences: true }
+  const scanOptions = { level, disableScanners, keepOccurrences: true, limits: options.limits }
+  const deadline = options.limits === false ? Infinity : performance.now() + TIME_LIMIT_MS
+  const timeLeft = () => Math.max(0, deadline - performance.now())
+  const scan = (content: string, path: string) => scanBuffer(content, path, { ...scanOptions, ...(options.limits === false ? {} : { timeLimitMs: timeLeft() }) })
+  const listUnchecked = async (path: string, reason: UncheckedFile['reason']) => {
+    const type = fileTypeForPath(path)
+    for (const scanner of await getAvailableScanners()) {
+      if (scanner.fileTypes.includes(type) && !disableScanners.includes(scanner.name)) unchecked.push({ scanner: scanner.name, file_path: path, reason })
+    }
+  }
   const active = (issues: EquallIssue[]) => issues.filter((i) => !i.ignored)
   const ignoredOnly = (issues: EquallIssue[]) => issues.filter((i) => i.ignored)
 
@@ -414,10 +432,7 @@ export async function runDiffScan(options: DiffScanOptions): Promise<DiffScanRes
 
     const headContent = await head.read(file.path)
     if (headContent === UNREAD) {
-      const type = fileTypeForPath(file.path)
-      for (const scanner of await getAvailableScanners()) {
-        if (scanner.fileTypes.includes(type) && !disableScanners.includes(scanner.name)) unchecked.push({ scanner: scanner.name, file_path: file.path, reason: 'read_error' })
-      }
+      await listUnchecked(file.path, 'read_error')
       continue
     }
     if (headContent == null) {
@@ -425,22 +440,38 @@ export async function runDiffScan(options: DiffScanOptions): Promise<DiffScanRes
       notTestable.push(file.path)
       continue
     }
+    if (timeLeft() === 0) {
+      await listUnchecked(file.path, OUT_OF_TIME_REASON)
+      continue
+    }
 
-    const headResult = await scanBuffer(headContent, file.path, scanOptions)
+    const headResult = await scan(headContent, file.path)
     const headIssues = active(headResult.issues)
     const headIgnored = ignoredOnly(headResult.issues)
     unchecked.push(...(headResult.unchecked ?? []))
 
     // Whole-file scope: the base version of the SAME path is the reference set.
     const baseContent = file.status === 'A' ? null : await showFile(cwd, mergeBase, file.path)
-    const baseResult = baseContent == null ? null : await scanBuffer(baseContent, file.path, scanOptions)
+    const baseResult = baseContent == null ? null : await scan(baseContent, file.path)
     const baseAll = baseResult?.issues ?? []
-    uncheckedLegacy.push(...(headResult.unchecked ?? []).filter((u) =>
-      baseResult?.unchecked?.some((b) => b.scanner === u.scanner && b.reason === u.reason)))
+    // A base version over a size limit is existing debt; one the time ran out on says nothing.
+    const baseOverLimit = baseContent != null && fileLimitText(baseContent, fileTypeForPath(file.path)) !== null
+    uncheckedLegacy.push(...(headResult.unchecked ?? []).filter((u) => (u.reason !== OVER_LIMIT_REASON || baseOverLimit)
+      && baseResult?.unchecked?.some((b) => b.scanner === u.scanner && b.reason === u.reason)))
     const baseIssues = active(baseAll)
 
+    // A base version left out by a limit has no findings to compare with: what the scanner finds
+    // at HEAD may have been there before, so it is not called new and the file is listed. A
+    // scanner that finds nothing at HEAD has nothing to compare: nothing is unknown. One that read
+    // only part of the file at HEAD can still have findings, so it is then listed for both reasons.
+    const notCompared = (baseResult?.unchecked ?? []).filter((b) =>
+      b.reason === OVER_LIMIT_REASON && headResult.issues.some((i) => i.scanner === b.scanner))
+    unchecked.push(...notCompared)
+    const comparable = (issue: EquallIssue) => !notCompared.some((u) => u.scanner === issue.scanner)
+    const onlyComparable = (isNew: Set<EquallIssue>) => new Set([...isNew].filter(comparable))
+
     const { isNew, issues } = await classifyByCount(headIssues, baseIssues, () => head.added(mergeBase, file.path))
-    const classified = foldClassified(issues, isNew)
+    const classified = foldClassified(issues, onlyComparable(isNew))
     legacyIssues.push(...classified.legacyIssues)
     for (const issue of classified.newIssues) {
       if (issue.review_only) newReviewOnly.push(issue)
@@ -451,8 +482,9 @@ export async function runDiffScan(options: DiffScanOptions): Promise<DiffScanRes
     // Ignored occurrences are classified the same way, against the base's ignored ones: a
     // comment that was already there adds nothing, a comment the change added is listed.
     const ignoredClassified = await classifyByCount(headIgnored, ignoredOnly(baseAll), () => head.added(mergeBase, file.path))
-    newIgnored.push(...foldClassified(ignoredClassified.issues, ignoredClassified.isNew).newIssues)
-    filesScanned++
+    newIgnored.push(...foldClassified(ignoredClassified.issues, onlyComparable(ignoredClassified.isNew)).newIssues)
+    const leftOut = headResult.summary.files_analysed === 0 && headResult.unchecked?.some((u) => u.reason === OVER_LIMIT_REASON)
+    if (!leftOut) filesScanned++
   }
 
   return {
