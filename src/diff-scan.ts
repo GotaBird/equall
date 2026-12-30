@@ -374,7 +374,7 @@ async function classifyByCount(
 //
 // `unread` names the scanners that could not fully read the base version: an occurrence of theirs
 // beyond the base count may be old. It is undated, unless its twin from a scanner that could date
-// it is on the same line: it is then new, or old, like the twin. What stays undated is folded on
+// it is at the same place: it is then new, or old, like the twin. What stays undated is folded on
 // its own, so it is never hidden behind an old finding: it is in `legacyIssues` and in `undated`.
 function foldClassified(headIssues: EquallIssue[], isNew: Set<EquallIssue>, unread: Set<string>): { newIssues: EquallIssue[]; legacyIssues: EquallIssue[]; undated: EquallIssue[] } {
   const undated = new Set(headIssues.filter((i) => isNew.has(i) && unread.has(i.scanner)))
@@ -383,8 +383,9 @@ function foldClassified(headIssues: EquallIssue[], isNew: Set<EquallIssue>, unre
     for (const pair of equivalentPairs(headIssues.filter((i) => !isLintIgnored(i)))) {
       const issue = pair.find((i) => undated.has(i))
       const twin = pair.find((i) => !undated.has(i))
-      // Without a line on both sides the pairing can be a guess.
-      if (!issue || !twin || issue.line == null || issue.line !== twin.line) continue
+      // Only the same position proves the same element: a pair is also made of two findings alone on
+      // their line, and a wrong one would hide an added defect behind an old one.
+      if (!issue || !twin || issue.line == null || issue.column == null || issue.line !== twin.line || issue.column !== twin.column) continue
       undated.delete(issue)
       if (added.has(twin)) added.add(issue)
     }

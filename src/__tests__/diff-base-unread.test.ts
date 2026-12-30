@@ -161,6 +161,25 @@ describe('a diff whose base version could not be fully read', () => {
     expect(exit(d)).toBe(1)
   })
 
+  // Each element is reported by one engine only, and both are on one line.
+  const AXE_ONLY = '<img src="old.png" alt=" " />'
+  const LINT_ONLY = '<input type="image" src="n" title="t" />'
+
+  it('does not take the age of another element on the same line: an added one stays visible', async () => {
+    const d = await change({ 'A.tsx': ODD + page(AXE_ONLY) }, { 'A.tsx': page(AXE_ONLY + LINT_ONLY) })
+    expect([...d.dating.undated].map((i) => i.html_snippet)).toEqual([LINT_ONLY])
+    expect(d.result.legacy_issues.map((i) => i.scanner).sort()).toEqual(['axe-core', 'eslint-jsx-a11y'])
+    expect(entries(d.result.unchecked)).toEqual(['eslint-jsx-a11y analysis_error'])
+    expect(exit(d)).toBe(0)
+  })
+
+  it('does not take the age of another element on the same line: an old one does not become new', async () => {
+    const d = await change({ 'A.tsx': ODD + page(LINT_ONLY) }, { 'A.tsx': page(LINT_ONLY + AXE_ONLY) })
+    expect(d.result.new_issues.map((i) => i.scanner)).toEqual(['axe-core'])
+    expect([...d.dating.undated].map((i) => i.html_snippet)).toEqual([LINT_ONLY])
+    expect(exit(d)).toBe(1)
+  })
+
   it('reports a violation as new when another scanner could compare it', async () => {
     const d = await change({ 'A.tsx': ODD + page('ok') }, { 'A.tsx': page(IMG) })
     expect(d.result.new_issues.map((i) => i.scanners)).toEqual([['eslint-jsx-a11y', 'axe-core']])
