@@ -17,10 +17,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **The same limits apply to `--diff`, and the 10 minutes cover the whole diff.** A file left out by a
   limit never fails `--fail-on`, so a long diff can pass with files that were not checked: they are
   listed in `unchecked`. When only the earlier version of a file was left out, its findings are not
-  reported as new, and the report says that they could not be compared.
-- **The `--diff` report is worded differently.** It now says that a file was "not fully checked", and
-  that a finding "already existed before this change, or could not be compared with it". Scripts that
-  match the old sentences need an update; this wording changes neither the JSON output nor the exit codes.
+  reported as new, and the report says that it could not tell whether they were.
+- **The `--diff` report is clearer about what it does not block.** The terminal and the GitHub job
+  summary count the findings that existed before the change apart from those whose age is unknown, in
+  the same words. For a file that was not fully checked, they say whether findings may have been missed
+  or could not be compared. Scripts that match the old sentences need an update.
 
 ### Fixed
 

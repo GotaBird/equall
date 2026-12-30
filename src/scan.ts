@@ -107,6 +107,9 @@ export async function runScan(options: RunScanOptions = {}): Promise<ScanResult>
 }
 
 async function scan(options: RunScanOptions): Promise<ScanResult> {
+  if (options.timeLimitMs !== undefined && !(Number.isFinite(options.timeLimitMs) && options.timeLimitMs >= 0)) {
+    throw new Error(`Invalid timeLimitMs "${options.timeLimitMs}". Use a number of milliseconds, 0 or more, or \`limits: false\` for no limit.`)
+  }
   const rootPath = resolve(options.path ?? process.cwd())
   const startTime = Date.now()
 

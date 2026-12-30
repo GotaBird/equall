@@ -58,10 +58,11 @@ export interface DiffScanResult {
   new_ignored?: EquallIssue[]
   not_testable: string[]       // Changed files outside the scannable set
   excluded: string[]           // Changed files skipped like a full scan skips them (tests, stories, builds)
-  // Changed files a scanner did not check at HEAD (a file it could not read, parse or analyse, or
-  // one left out by a limit). What it would have found is unknown: a passing gate says nothing
-  // about them.
-  // Also the files whose base version was left out by a limit: what the change added is unknown.
+  // Changed files a scanner did not check at HEAD (a file it could not read, parse or analyse,
+  // in a language it does not read, or left out by a limit). What it would have found is unknown,
+  // so a passing gate can miss new findings there.
+  // Also the files with findings whose base version was left out by a limit: what the change added
+  // is unknown.
   unchecked: UncheckedFile[]
   // Those of `unchecked` where the same scanner already failed on the base version of the file:
   // existing debt, so they never block. Optional for older consumers; runDiffScan always sets it.
@@ -404,7 +405,7 @@ export async function runDiffScan(options: DiffScanOptions): Promise<DiffScanRes
   const scanOptions = { level, disableScanners, keepOccurrences: true, limits: options.limits }
   const deadline = options.limits === false ? Infinity : performance.now() + TIME_LIMIT_MS
   const timeLeft = () => Math.max(0, deadline - performance.now())
-  const scan = (content: string, path: string) => scanBuffer(content, path, { ...scanOptions, timeLimitMs: timeLeft() })
+  const scan = (content: string, path: string) => scanBuffer(content, path, { ...scanOptions, ...(options.limits === false ? {} : { timeLimitMs: timeLeft() }) })
   const listUnchecked = async (path: string, reason: UncheckedFile['reason']) => {
     const type = fileTypeForPath(path)
     for (const scanner of await getAvailableScanners()) {
@@ -429,11 +430,6 @@ export async function runDiffScan(options: DiffScanOptions): Promise<DiffScanRes
       continue
     }
 
-    if (timeLeft() === 0) {
-      await listUnchecked(file.path, OUT_OF_TIME_REASON)
-      continue
-    }
-
     const headContent = await head.read(file.path)
     if (headContent === UNREAD) {
       await listUnchecked(file.path, 'read_error')
@@ -442,6 +438,10 @@ export async function runDiffScan(options: DiffScanOptions): Promise<DiffScanRes
     if (headContent == null) {
       // Present in the name-status diff but unreadable at HEAD (e.g. submodule) — be honest.
       notTestable.push(file.path)
+      continue
+    }
+    if (timeLeft() === 0) {
+      await listUnchecked(file.path, OUT_OF_TIME_REASON)
       continue
     }
 
@@ -461,9 +461,11 @@ export async function runDiffScan(options: DiffScanOptions): Promise<DiffScanRes
     const baseIssues = active(baseAll)
 
     // A base version left out by a limit has no findings to compare with: what the scanner finds
-    // at HEAD may have been there before, so it is not called new and the file is listed.
+    // at HEAD may have been there before, so it is not called new and the file is listed. A
+    // scanner that finds nothing at HEAD has nothing to compare: nothing is unknown. One that read
+    // only part of the file at HEAD can still have findings, so it is then listed for both reasons.
     const notCompared = (baseResult?.unchecked ?? []).filter((b) =>
-      b.reason === OVER_LIMIT_REASON && !headResult.unchecked?.some((u) => u.scanner === b.scanner))
+      b.reason === OVER_LIMIT_REASON && headResult.issues.some((i) => i.scanner === b.scanner))
     unchecked.push(...notCompared)
     const comparable = (issue: EquallIssue) => !notCompared.some((u) => u.scanner === issue.scanner)
     const onlyComparable = (isNew: Set<EquallIssue>) => new Set([...isNew].filter(comparable))
@@ -481,7 +483,8 @@ export async function runDiffScan(options: DiffScanOptions): Promise<DiffScanRes
     // comment that was already there adds nothing, a comment the change added is listed.
     const ignoredClassified = await classifyByCount(headIgnored, ignoredOnly(baseAll), () => head.added(mergeBase, file.path))
     newIgnored.push(...foldClassified(ignoredClassified.issues, onlyComparable(ignoredClassified.isNew)).newIssues)
-    filesScanned++
+    const leftOut = headResult.summary.files_analysed === 0 && headResult.unchecked?.some((u) => u.reason === OVER_LIMIT_REASON)
+    if (!leftOut) filesScanned++
   }
 
   return {

@@ -3,7 +3,7 @@ import jsxA11yModule from 'eslint-plugin-jsx-a11y'
 import * as tsParser from '@typescript-eslint/parser'
 import { createRequire } from 'node:module'
 import { errorText } from '../utils/error-text.js'
-import { outOfTime } from '../utils/limits.js'
+import { outOfTime, OUT_OF_TIME_REASON } from '../utils/limits.js'
 import { astroParser } from '../utils/parsers.js'
 import { fingerprint } from '../utils/fingerprint.js'
 import { sanitizeIgnoreReason } from '../utils/ignore-reason.js'
@@ -380,7 +380,7 @@ export class EslintJsxA11yScanner implements ScannerAdapter {
           cwd: context.root_path,
         })
         for (const file of configured) {
-          if (context.unchecked?.some((u) => u.scanner === this.name && u.file_path === file.path)) continue
+          if (context.unchecked?.some((u) => u.scanner === this.name && u.file_path === file.path && u.reason === OUT_OF_TIME_REASON)) continue
           // The second pass is an addition: if it fails, keep the first pass's findings and say
           // what could not be checked, never fail the whole scanner.
           let strictResult: ESLint.LintResult | undefined

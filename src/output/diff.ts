@@ -1,7 +1,7 @@
 import type { EquallIssue, Severity } from '../types.js'
 import type { DiffScanResult } from '../diff-scan.js'
 import { countUncheckedFiles, formatDiffGuardrail } from '../diff-scan.js'
-import { crashedFiles, crashText, gatingIssues, uncheckedText } from '../ci/diff-gate.js'
+import { changedFilesText, crashedFiles, crashText, gatingIssues, notBlockingText, uncheckedMeaning, uncheckedText } from '../ci/diff-gate.js'
 import { BOLD, GRAY, RESET, RED, YELLOW, GREEN, setColorEnabled } from './color.js'
 import { printable, printableText } from './printable.js'
 import { cleanMessage, ignoredWhy } from './terminal.js'
@@ -60,9 +60,8 @@ export function printDiffResult(raw: DiffScanResult, options: PrintDiffOptions):
     console.log()
   }
 
-  if (result.legacy_issues.length > 0) {
-    console.log(`  ${GRAY}${result.legacy_issues.length} finding(s) in the changed files already existed before this change, or could not be compared with it — not blocking.${RESET}`)
-  }
+  const notBlocking = notBlockingText(raw)
+  if (notBlocking) console.log(`  ${GRAY}${notBlocking}${RESET}`)
   if (result.not_testable.length > 0) {
     // CSS, scripts and config can still affect accessibility (contrast, focus, behaviour):
     // name how many, with a few examples, and point to the rendered check. The full list is
@@ -74,7 +73,8 @@ export function printDiffResult(raw: DiffScanResult, options: PrintDiffOptions):
   }
   if (result.unchecked.length > 0) {
     // A file a scanner did not fully check is a blind spot: never let a passing check hide it.
-    console.log(`  ${YELLOW}${countUncheckedFiles(result)} changed file(s) not fully checked — findings in them may be missing or could not be compared:${RESET}`)
+    console.log(`  ${YELLOW}Equall could not fully check ${changedFilesText(countUncheckedFiles(raw))}:${RESET}`)
+    console.log(`  ${YELLOW}${uncheckedMeaning(raw)}${RESET}`)
     for (const u of result.unchecked) console.log(`    ${GRAY}${u.file_path} (${u.scanner}: ${u.reason})${RESET}`)
   }
   if (result.excluded.length > 0) {
@@ -89,7 +89,7 @@ export function printDiffResult(raw: DiffScanResult, options: PrintDiffOptions):
   } else if (crashedFiles(raw).length > 0) {
     console.log(`  ${RED}${BOLD}✖ Check could not be completed${RESET} — ${printableText(crashText(raw))}`)
   } else {
-    console.log(`  ${GREEN}✓ Check passes${RESET} — no new violation at ${options.failOn} or above.${uncheckedText(raw)} ${GRAY}The rendered page still needs its own check.${RESET}`)
+    console.log(`  ${GREEN}✓ Check passes${RESET} — no new violation at ${options.failOn} or above.${uncheckedText(raw, true)} ${GRAY}The rendered page still needs its own check.${RESET}`)
   }
   console.log()
 }

@@ -6,10 +6,23 @@ import { join } from 'node:path'
 import { computeDiffExitCode, formatAnnotations, formatStepSummary } from '../ci/diff-gate.js'
 import { runDiffScan } from '../diff-scan.js'
 import { incompleteScanReason } from '../exit-code.js'
-import { printDiffResult } from '../output/diff.js'
+import { printResult } from '../output/terminal.js'
 import { runScan } from '../scan.js'
 import { fileLimitText, MAX_FILE_BYTES, MAX_TAGS, MAX_TAGS_ASTRO, OUT_OF_TIME_REASON, OVER_LIMIT_REASON, TIME_LIMIT_MS } from '../utils/limits.js'
 import type { ScanResult } from '../types.js'
+
+// Time moves only when a version of a file has been scanned, so the limit is reached without waiting
+// and whatever number of times the clock is read.
+const time = vi.hoisted(() => ({ now: 0, perScan: 0 }))
+vi.mock('../scan.js', async (original) => {
+  const scan = await original<typeof import('../scan.js')>()
+  const scanBuffer: typeof scan.scanBuffer = async (...args) => {
+    const result = await scan.scanBuffer(...args)
+    time.now += time.perScan
+    return result
+  }
+  return { ...scan, scanBuffer }
+})
 
 const BAD = '<main><img src="a.png"></main>'
 const LARGE = `<main><img src="a.png"><script>${' '.repeat(MAX_FILE_BYTES)}</script></main>`
@@ -65,6 +78,29 @@ describe('a scan with a file over a limit', () => {
     expect(rules(cli('--no-limits'))).toContain('large.html image-alt')
   }, 60_000)
 
+  it('is listed by a scan of the working tree, and is not counted as scanned', async () => {
+    const git = (...args: string[]) => execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.com', ...args], { cwd: dir })
+    git('init', '-q')
+    git('commit', '-q', '--allow-empty', '-m', 'base')
+    writeFileSync(join(dir, 'bad.html'), BAD)
+    writeFileSync(join(dir, 'large.html'), LARGE)
+    const r = await runDiffScan({ base: 'HEAD', cwd: dir, workingTree: true })
+    expect(r.new_issues.map((i) => i.file_path)).toEqual(['bad.html'])
+    expect(new Set(r.unchecked.map((u) => u.file_path))).toEqual(new Set(['large.html']))
+    expect(r.summary).toMatchObject({ files_changed: 2, files_scanned: 1 })
+  })
+
+  it('is said in the report', async () => {
+    const r = await runScan({ files: [{ path: 'bad.html', content: BAD }, { path: 'large.html', content: LARGE }] })
+    const log = vi.spyOn(console, 'log').mockImplementation(() => {})
+    try {
+      printResult(r, { color: false })
+      expect(log.mock.calls.join('\n')).toContain('1 of 2 files could not be fully checked')
+    } finally {
+      log.mockRestore()
+    }
+  })
+
   it('is listed by a diff scan, and checked with limits off', async () => {
     const git = (...args: string[]) => execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.com', ...args], { cwd: dir })
     git('init', '-q')
@@ -100,29 +136,45 @@ describe('a diff scan when only the base version was over a limit', () => {
     const at = (issues: { file_path: string; scanner_rule_id: string }[]) => issues.map((i) => `${i.file_path} ${i.scanner_rule_id}`)
     expect(at(r.new_issues)).toEqual(['other.html image-alt'])
     expect(at(r.legacy_issues)).toContain('page.html image-alt')
-    expect(r.unchecked).toEqual(['axe-core', 'error-identification', 'readability'].map((scanner) => ({ scanner, file_path: 'page.html', reason: OVER_LIMIT_REASON })))
-    expect(r.summary.unchecked_count).toBe(3)
+    // Only the scanner that found something: the others have nothing to compare.
+    expect(r.unchecked).toEqual([{ scanner: 'axe-core', file_path: 'page.html', reason: OVER_LIMIT_REASON }])
+    expect(r.summary.unchecked_count).toBe(1)
     // Same exit code as when the new version is the one over the limit: the file does not block.
     expect(computeDiffExitCode({ ...r, new_issues: r.new_issues.filter((i) => i.file_path === 'page.html') }, 'minor')).toBe(0)
     expect(computeDiffExitCode(r, 'minor')).toBe(1)
   })
 
-  it('never says in a report that its findings already existed, or that it could not be analysed', async () => {
+  it('says in every report that it could not tell whether they were new', async () => {
     const r = await runDiffScan({ base: 'HEAD~1', cwd: dir })
-    const lines: string[] = []
-    const log = vi.spyOn(console, 'log').mockImplementation((line = '') => { lines.push(String(line)) })
+    expect(formatStepSummary(r, 'main', 'minor')).toContain('Equall could not tell whether 1 finding was new. It does not block this check.')
+    expect(formatAnnotations(r, 'minor').join('\n')).toContain('axe-core found issues in this file, but Equall could not tell whether they were new (limit_reached).')
+  })
+
+  it('is not listed when the new version has no finding', async () => {
+    writeFileSync(join(dir, 'page.html'), '<main><p>Text</p></main>')
+    const r = await runDiffScan({ base: 'HEAD~1', cwd: dir, workingTree: true })
+    git('checkout', '-q', '--', 'page.html')
+    expect(r.unchecked).toEqual([])
+    expect(r.legacy_issues.filter((i) => i.file_path === 'page.html')).toEqual([])
+  })
+
+  it('does not call its findings new when the new version was only read in part', async () => {
+    const page = (n: number) => `export const A = () => { return (<div><img src="a.png" />${'<br />'.repeat(n)}</div>) }\nconst broken = (\n`
+    const repo = mkdtempSync(join(tmpdir(), 'equall-limits-part-'))
+    const run = (...args: string[]) => execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.com', ...args], { cwd: repo })
     try {
-      printDiffResult(r, { base: 'main', failOn: 'minor', color: false })
+      run('init', '-q')
+      writeFileSync(join(repo, 'A.tsx'), page(MAX_TAGS))
+      run('add', '.')
+      run('commit', '-q', '-m', 'base')
+      writeFileSync(join(repo, 'A.tsx'), page(1))
+      const r = await runDiffScan({ base: 'HEAD', cwd: repo, workingTree: true })
+      expect(r.new_issues).toEqual([])
+      expect(r.legacy_issues.map((i) => i.scanner_rule_id)).toContain('image-alt')
+      expect(r.unchecked.filter((u) => u.scanner === 'axe-core').map((u) => u.reason)).toEqual(['parse_error', OVER_LIMIT_REASON])
+      expect(computeDiffExitCode(r, 'minor')).toBe(0)
     } finally {
-      log.mockRestore()
-    }
-    const [terminal, summary, annotations] = [lines.join('\n'), formatStepSummary(r, 'main', 'minor'), formatAnnotations(r, 'minor').join('\n')]
-    for (const text of [terminal, summary]) expect(text).toContain('already existed before this change, or could not be compared with it')
-    for (const text of [terminal, summary, annotations]) {
-      expect(text).toMatch(/not fully checked/i)
-      expect(text).toContain('may be missing or could not be compared')
-      expect(text).toContain(OVER_LIMIT_REASON)
-      expect(text).not.toContain('could not analyse')
+      rmSync(repo, { recursive: true, force: true })
     }
   })
 
@@ -144,6 +196,10 @@ describe('the time limit', () => {
     expect(new Set(r.unchecked!.map((u) => u.reason))).toEqual(new Set([OUT_OF_TIME_REASON]))
     expect(r.diagnostics).toContain('[limits] the time limit was reached: 2 files were not fully checked')
     expect(incompleteScanReason(r)).toBe('no file could be analysed')
+  })
+
+  it.each([NaN, -1, Infinity])('refuses %s as a time limit', async (timeLimitMs) => {
+    await expect(runScan({ files, timeLimitMs })).rejects.toThrow('timeLimitMs')
   })
 
   it('stops the lint rules on disk too', async () => {
@@ -184,10 +240,9 @@ describe('the time limit', () => {
 describe('the time limit of a diff scan', () => {
   let dir: string
   const git = (...args: string[]) => execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.com', ...args], { cwd: dir })
-  // A clock that moves forward each time it is read, so the limit is reached without waiting.
-  const clock = (step: number) => {
-    let now = 0
-    vi.spyOn(performance, 'now').mockImplementation(() => (now += step))
+  const clock = (perScan: number) => {
+    Object.assign(time, { now: 0, perScan })
+    vi.spyOn(performance, 'now').mockImplementation(() => time.now)
   }
   beforeEach(() => {
     dir = mkdtempSync(join(tmpdir(), 'equall-limits-diff-'))
@@ -195,6 +250,7 @@ describe('the time limit of a diff scan', () => {
   })
   afterEach(() => {
     vi.restoreAllMocks()
+    time.perScan = 0
     rmSync(dir, { recursive: true, force: true })
   })
 
@@ -204,17 +260,15 @@ describe('the time limit of a diff scan', () => {
     for (const name of names) writeFileSync(join(dir, name), BAD)
     git('add', '.')
     git('commit', '-q', '-m', 'change')
-    clock(TIME_LIMIT_MS / 30)
+    clock(TIME_LIMIT_MS / 10)
     const r = await runDiffScan({ base: 'HEAD~1', cwd: dir })
     const found = r.new_issues.map((i) => i.file_path)
-    expect(found).toContain('p00.html')
-    expect(found).not.toContain('p19.html')
+    expect(found).toEqual(names.slice(0, 10))
+    expect(new Set(r.unchecked.map((u) => u.file_path))).toEqual(new Set(names.slice(10)))
     const last = r.unchecked.filter((u) => u.file_path === 'p19.html')
     expect(last.map((u) => u.scanner).sort()).toEqual(['axe-core', 'error-identification', 'readability'])
     expect(new Set(last.map((u) => u.reason))).toEqual(new Set([OUT_OF_TIME_REASON]))
-    // No file is lost: each one has its finding, or is listed.
-    expect(names.filter((n) => !found.includes(n) && !r.unchecked.some((u) => u.file_path === n))).toEqual([])
-    expect(r.summary.files_scanned).toBeLessThan(20)
+    expect(r.summary.files_scanned).toBe(10)
     expect(computeDiffExitCode({ ...r, new_issues: [] }, 'minor')).toBe(0)
   })
 
@@ -224,12 +278,22 @@ describe('the time limit of a diff scan', () => {
     git('commit', '-q', '-m', 'base')
     writeFileSync(join(dir, 'page.html'), `${BAD}\n`)
     git('commit', '-q', '-a', '-m', 'change')
-    clock(TIME_LIMIT_MS * 0.18) // enough for the new version only
+    clock(TIME_LIMIT_MS) // all of it goes to the new version
     const r = await runDiffScan({ base: 'HEAD~1', cwd: dir })
     expect(r.new_issues).toEqual([])
     expect(r.legacy_issues.map((i) => i.scanner_rule_id)).toContain('image-alt')
     expect(new Set(r.unchecked.map((u) => `${u.file_path} ${u.reason}`))).toEqual(new Set([`page.html ${OUT_OF_TIME_REASON}`]))
     expect(r.unchecked_legacy).toEqual([])
+  })
+
+  it('still says that a file it had no time for is not testable', async () => {
+    git('commit', '-q', '--allow-empty', '-m', 'base')
+    writeFileSync(join(dir, 'a.html'), BAD)
+    writeFileSync(join(dir, 'binary.html'), 'x\0y')
+    clock(TIME_LIMIT_MS)
+    const r = await runDiffScan({ base: 'HEAD', cwd: dir, workingTree: true })
+    expect(r.not_testable).toEqual(['binary.html'])
+    expect(r.unchecked).toEqual([])
   })
 
   it('is not used with limits off', async () => {

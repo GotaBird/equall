@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeAll, afterAll } from 'vitest'
+import { describe, it, expect, beforeAll, afterAll, vi } from 'vitest'
 import { execFileSync, spawnSync } from 'node:child_process'
 import { mkdtempSync, writeFileSync, rmSync, readFileSync, mkdirSync } from 'node:fs'
 import { join, dirname } from 'node:path'
@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os'
 import { fileURLToPath } from 'node:url'
 import { resolveBaseRef, computeDiffExitCode, formatAnnotations, gatingIssues, formatStepSummary } from '../ci/diff-gate.js'
 import { runDiffScan } from '../diff-scan.js'
+import { printDiffResult } from '../output/diff.js'
 import type { DiffScanResult } from '../diff-scan.js'
 import type { EquallIssue, Severity } from '../types.js'
 
@@ -79,8 +80,70 @@ describe('files a scanner could not check', () => {
   it('get a warning annotation and a line in the job summary, and never pass silently', () => {
     const r = result({ unchecked: [{ scanner: 'eslint-jsx-a11y', file_path: 'src/Broken.tsx', reason: 'parse_error' }] })
     expect(computeDiffExitCode(r, 'critical')).toBe(0)
-    expect(formatAnnotations(r, 'critical')).toEqual([expect.stringMatching(/^::warning file=src\/Broken\.tsx,title=Equall · not fully checked::eslint-jsx-a11y: this file was not fully checked \(parse_error\)/)])
+    expect(formatAnnotations(r, 'critical')).toEqual([expect.stringMatching(/^::warning file=src\/Broken\.tsx,title=Equall · File not fully checked::eslint-jsx-a11y could not fully analyse this file \(parse_error\)\./)])
     expect(formatStepSummary(r, 'origin/main', 'critical')).toContain('`src/Broken.tsx`: eslint-jsx-a11y (parse_error)')
+  })
+})
+
+describe('what the reports say about findings that do not block and files not fully checked', () => {
+  const terminal = (r: DiffScanResult) => {
+    const lines: string[] = []
+    const log = vi.spyOn(console, 'log').mockImplementation((line = '') => { lines.push(String(line)) })
+    try { printDiffResult(r, { base: 'main', failOn: 'minor', color: false }) } finally { log.mockRestore() }
+    return lines.join('\n')
+  }
+  const old = (n: number) => Array.from({ length: n }, (_, i) => issue({ file_path: `src/Old${i}.tsx` }))
+  const undated = (n: number) => Array.from({ length: n }, () => issue({ file_path: 'big.html' }))
+  const entry = (file_path: string, reason: 'parse_error' | 'limit_reached', scanner = 'axe-core') => ({ scanner, file_path, reason })
+  const missed = 'Some findings may have been missed.'
+  const unsure = 'Equall could not tell whether some findings were new.'
+  const both = 'Some findings may have been missed, or Equall could not tell whether they were new.'
+
+  it.each([
+    ['existing findings only', 4, 0, '4 findings existed before this change. None block this check.'],
+    ['one existing finding', 1, 0, '1 finding existed before this change. It does not block this check.'],
+    ['undetermined findings only', 0, 2, 'Equall could not tell whether 2 findings were new. None block this check.'],
+    ['one undetermined finding', 0, 1, 'Equall could not tell whether 1 finding was new. It does not block this check.'],
+    ['both', 4, 2, '4 findings existed before this change. Equall could not tell whether 2 others were new. None of these findings block this check.'],
+    ['one of each', 1, 1, '1 finding existed before this change. Equall could not tell whether 1 other finding was new. None of these findings block this check.'],
+    ['several and one', 4, 1, '4 findings existed before this change. Equall could not tell whether 1 other finding was new. None of these findings block this check.'],
+  ])('count the findings in the same words in the terminal and the job summary: %s', (_, known, unknown, text) => {
+    const r = result({ legacy_issues: [...old(known), ...undated(unknown)], unchecked: unknown > 0 ? [entry('big.html', 'limit_reached')] : [] })
+    for (const report of [terminal(r), formatStepSummary(r, 'main', 'minor')]) expect(report.split('\n').map((l) => l.trim())).toContain(text)
+  })
+
+  it('count a merged finding as existing when one of its scanners could compare it', () => {
+    const merged = issue({ file_path: 'big.html', scanner: 'eslint-jsx-a11y', scanners: ['eslint-jsx-a11y', 'axe-core'] })
+    expect(terminal(result({ legacy_issues: [merged], unchecked: [entry('big.html', 'limit_reached')] }))).toContain('1 finding existed before this change.')
+  })
+
+  it.each([
+    ['a file that does not parse', [entry('a.html', 'parse_error')], 0, missed, '1 changed file'],
+    ['a new version left out by a limit', [entry('a.html', 'limit_reached')], 0, missed, '1 changed file'],
+    ['a base version left out by a limit', [entry('big.html', 'limit_reached')], 2, unsure, '1 changed file'],
+    ['both situations', [entry('a.html', 'parse_error'), entry('big.html', 'limit_reached')], 2, both, '2 changed files'],
+  ])('explain only what applies: %s', (_, unchecked, unknown, text, files) => {
+    const r = result({ legacy_issues: undated(unknown), unchecked })
+    const [report, summary] = [terminal(r), formatStepSummary(r, 'main', 'minor')]
+    expect(report).toContain(`Equall could not fully check ${files}:\n  ${text}\n`)
+    expect(summary).toContain(`**Changed ${unchecked.length === 1 ? 'file' : 'files'} Equall could not fully check:**\n\n${text}\n\n- `)
+    // After "Check passes": the summary opens with it, so it explains itself; in the terminal the
+    // explanation is just above.
+    expect(summary).toContain(`no new violation at minor or above. Equall could not fully check ${files}. ${text} `)
+    expect(report).toContain(`no new violation at minor or above. Equall could not fully check ${files}. The rendered page`)
+    for (const other of [missed, unsure, both].filter((t) => t !== text)) for (const t of [report, summary]) expect(t).not.toContain(other)
+  })
+
+  it('annotate each situation in its own words', () => {
+    const r = result({ legacy_issues: undated(1), unchecked: [entry('a.html', 'limit_reached'), entry('big.html', 'limit_reached')] })
+    expect(formatAnnotations(r, 'minor')).toEqual([
+      '::warning file=a.html,title=Equall · File not fully checked::axe-core could not fully analyse this file (limit_reached). A passing check may still miss new findings here.',
+      '::warning file=big.html,title=Equall · File not fully checked::axe-core found issues in this file, but Equall could not tell whether they were new (limit_reached). These findings do not block this check.',
+    ])
+  })
+
+  it('say nothing when there is nothing to say', () => {
+    for (const t of [terminal(result()), formatStepSummary(result(), 'main', 'minor')]) expect(t).not.toMatch(/Equall could not|existed before/)
   })
 })
 
@@ -166,7 +229,7 @@ describe('scan --diff (integration)', () => {
     expect(r.code).toBe(1)
     expect(r.out).toContain('Introduced by this change')
     expect(r.out).toContain('link-name')
-    expect(r.out).toMatch(/1 finding\(s\) in the changed files already existed/)
+    expect(r.out).toContain('1 finding existed before this change. It does not block this check.')
   }, 60_000)
 
   it('passes when the threshold is above what the change introduced', () => {
