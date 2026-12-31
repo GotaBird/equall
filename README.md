@@ -92,7 +92,7 @@ the change, with the comment's reason. A lint comment silences the linter only, 
 axe-core finds the same defect, its finding still counts and can block.
 
 On GitHub Actions, each new finding is annotated on its file and line. GitHub shows a limited number of
-annotations per step: the terminal and the job summary list every finding that is new or could be new.
+annotations per step: the full lists are in the terminal and the job summary.
 The base branch must be in the clone: use `actions/checkout` with `fetch-depth: 0`.
 
 `--json-out <file>` writes the diff result to a file for a later step (an upload, a report)
