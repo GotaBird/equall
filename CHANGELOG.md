@@ -7,15 +7,43 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.6.1] - 2027-01-02
+
+Very large files are now left out of a scan by default, and the report names them. `--diff` no longer
+calls a finding new when it could not read the earlier version of the file. The formula of the score
+is the same (`score_model` stays 3), and findings keep their fingerprints.
+
+**Before upgrading**
+
+- **Files over a limit are no longer checked.** A file is left out when it is larger than 2 MB, or has
+  more than 10,000 tags (2,000 for Astro). No new file is started after 10 minutes. This can concern
+  generated pages and components, and large exported HTML files. To check everything, as 0.6.0 does,
+  add `--no-limits`, or `limits: false` in the API.
+- **To see if a file was left out**, look for the line that starts with `[limits]` in the output, such
+  as `[limits] Big.tsx was not checked: it has more than 10000 tags`. The report also says next to the
+  score how many files a limit left out. In the JSON result, these files are in `unchecked` with the
+  reason `limit_reached`.
+- **The score can go up without a fix**, because the findings of a file that was left out are missing.
+  If you track findings from one scan to the next, treat a missing finding as fixed only when
+  `unchecked` has no entry for its file and its scanner.
+- **A `--diff` job that passes git settings through variables can now exit `2`.** This concerns
+  `GIT_DIR`, and `safe.directory` set with `GIT_CONFIG_COUNT` or `GIT_CONFIG_GLOBAL`. Put the setting in
+  a git configuration file instead, for example with `git config --global`.
+- **A `^0.6.0` range includes this version.** So does `npx equall-cli` without a version. To choose
+  when to upgrade, name a version, as in `npx equall-cli@0.6.0`.
+
 ### Changed
 
-- **A very large file no longer holds up the whole scan.** A file over 2 MB, or with more than 10,000
-  tags (2,000 for Astro), is not checked, and no new file is started after 10 minutes. These files are
-  listed in `unchecked` with a new reason, `limit_reached`, so no criterion reads `Supports (automated)`
-  because of them. `--no-limits`, or `limits: false` in the API, checks everything. `timeLimitMs`,
-  in `runScan` and `scanBuffer`, sets another time limit. The check of one file is never interrupted.
+- **A very large file no longer holds up the whole scan.** The limits are 2 MB and 10,000 tags per file
+  (2,000 tags for Astro), and 10 minutes per scan. Every `<` followed by a letter counts as a tag, in
+  comments, scripts and TypeScript generics too. Files left out are listed in `unchecked` with a new
+  reason, `limit_reached`, so no criterion reads `Supports (automated)` because of them. When the time
+  limit is reached, `diagnostics` says how many files were not fully checked, and `unchecked` names
+  them. `--no-limits`, or `limits: false` in the API, lifts all the limits. `timeLimitMs`, in `runScan`
+  and `scanBuffer`, sets another time limit.
 - **`--min-score` can pass when a file is left out by a limit.** The score covers only what was checked,
-  so it can be higher than with `--no-limits`. The report says so next to the score.
+  so it can be higher than with `--no-limits`. The report says so next to the score. When no file at
+  all could be checked, `--min-score` exits `2`.
 - **The same limits apply to `--diff`, and the 10 minutes cover the whole diff.** What a limit left
   out never fails `--fail-on`, so a long diff can pass with files that were not fully checked: they
   are listed in `unchecked`. When only the earlier version of a file was left out, its findings are
@@ -48,6 +76,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `safe.directory` with `GIT_CONFIG_COUNT` or `GIT_CONFIG_GLOBAL`, or that points to the repository with
   `GIT_DIR`, now exits `2` with a message that says so. Put the setting in a git configuration file, for
   example with `git config --global`, and scan a folder of the repository.
+
+### Known limitations
+
+- **One file can still be slow.** The time limit is checked between files: the check of a file that has
+  started is never interrupted. A file just under the limits can take many seconds, mostly when many
+  elements sit side by side under the same parent. To leave it out, use `--exclude`.
 
 ## [0.6.0] - 2026-12-29
 
