@@ -109,6 +109,26 @@ function pairs(eslintSide: EquallIssue[], axeSide: EquallIssue[]): [EquallIssue,
 // it had (rule id, snippet, criteria), so its fingerprint — and diff-aware identity — is
 // exactly what it would have been without the merge.
 export function mergeCrossEngineDuplicates(issues: EquallIssue[]): EquallIssue[] {
+  const dropped = new Set<EquallIssue>()
+  const credited = new Map<EquallIssue, { scanners: string[]; merged: string[] }>()
+  for (const [survivor, twin] of equivalentPairs(issues)) {
+    dropped.add(twin)
+    // The twin's fields are final here, so its fingerprint is the one it would carry
+    // unmerged. Recorded so a consumer can tell a twin merged back from a twin fixed.
+    credited.set(survivor, { scanners: [survivor.scanner, twin.scanner], merged: [fingerprint(twin)] })
+  }
+
+  if (dropped.size === 0) return issues
+  return issues
+    .filter((issue) => !dropped.has(issue))
+    .map((issue) => {
+      const merge = credited.get(issue)
+      return merge ? { ...issue, scanners: merge.scanners, merged_fingerprints: merge.merged } : issue
+    })
+}
+
+// The findings of the two engines that are the same defect: [eslint side, axe side].
+export function equivalentPairs(issues: EquallIssue[]): [EquallIssue, EquallIssue][] {
   // file_path → scanner_rule_id → issues
   const byFileAndRule = new Map<string, Map<string, EquallIssue[]>>()
   for (const issue of issues) {
@@ -122,27 +142,11 @@ export function mergeCrossEngineDuplicates(issues: EquallIssue[]): EquallIssue[]
     else rules.set(issue.scanner_rule_id, [issue])
   }
 
-  const dropped = new Set<EquallIssue>()
-  const credited = new Map<EquallIssue, { scanners: string[]; merged: string[] }>()
-
+  const found: [EquallIssue, EquallIssue][] = []
   for (const rules of byFileAndRule.values()) {
     for (const { eslint, axe } of RULE_EQUIVALENCE) {
-      const eslintSide = rules.get(eslint) ?? []
-      const axeSide = axe.flatMap((id) => rules.get(id) ?? [])
-      for (const [survivor, twin] of pairs(eslintSide, axeSide)) {
-        dropped.add(twin)
-        // The twin's fields are final here, so its fingerprint is the one it would carry
-        // unmerged. Recorded so a consumer can tell a twin merged back from a twin fixed.
-        credited.set(survivor, { scanners: [survivor.scanner, twin.scanner], merged: [fingerprint(twin)] })
-      }
+      found.push(...pairs(rules.get(eslint) ?? [], axe.flatMap((id) => rules.get(id) ?? [])))
     }
   }
-
-  if (dropped.size === 0) return issues
-  return issues
-    .filter((issue) => !dropped.has(issue))
-    .map((issue) => {
-      const merge = credited.get(issue)
-      return merge ? { ...issue, scanners: merge.scanners, merged_fingerprints: merge.merged } : issue
-    })
+  return found
 }

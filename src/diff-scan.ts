@@ -2,7 +2,8 @@ import { execFile } from 'node:child_process'
 import { lstat, readFile, realpath, stat } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import { promisify } from 'node:util'
-import { scanBuffer, foldOccurrences } from './scan.js'
+import { equivalentPairs } from './rules/equivalence.js'
+import { scanBuffer, foldOccurrences, isLintIgnored } from './scan.js'
 import { getAvailableScanners } from './scanners/index.js'
 import { fileTypeForPath, isDefaultExcluded } from './discover.js'
 import { isBeyondTarget } from './scoring/score.js'
@@ -47,7 +48,7 @@ export interface DiffScanResult {
   new_review_only: EquallIssue[] // Introduced, but static analysis can't confirm them (review_only)
   new_advisory: EquallIssue[]    // Introduced best-practice or above-target findings (never counted)
   // Findings in changed files that already existed at base (any kind), or that could not be
-  // compared because the base version was left out by a limit: those files are in `unchecked` too.
+  // compared because the base version could not be fully read: those files are in `unchecked` too.
   legacy_issues: EquallIssue[]
   // Ignored findings (a lint directive, an inline lint configuration, equall-ignore) the change
   // added: head ignored occurrences beyond the base ignored occurrences of the same fingerprint.
@@ -61,11 +62,12 @@ export interface DiffScanResult {
   // Changed files a scanner did not check at HEAD (a file it could not read, parse or analyse,
   // in a language it does not read, or left out by a limit). What it would have found is unknown,
   // so a passing gate can miss new findings there.
-  // Also the files with findings whose base version was left out by a limit: what the change added
+  // Also the files with findings whose base version could not be fully read: what the change added
   // is unknown.
   unchecked: UncheckedFile[]
-  // Those of `unchecked` where the same scanner already failed on the base version of the file:
-  // existing debt, so they never block. Optional for older consumers; runDiffScan always sets it.
+  // Those of `unchecked` where the same scanner already failed on the base version of the file,
+  // whether or not it read the new one: existing debt, so they never block. Optional for older
+  // consumers; runDiffScan always sets it.
   unchecked_legacy?: UncheckedFile[]
   summary: {
     files_changed: number
@@ -79,6 +81,17 @@ export interface DiffScanResult {
     excluded_count: number
     unchecked_count: number            // entries of `unchecked`: one per scanner and file, not one per file
   }
+}
+
+// What the reports need and the result does not carry: the findings of `legacy_issues` that may be
+// new, and the entries of `unchecked` that are about the base version only.
+export interface DiffDating {
+  undated: Set<EquallIssue>
+  baseSide: Set<UncheckedFile>
+}
+export interface DatedDiff {
+  result: DiffScanResult
+  dating: DiffDating
 }
 
 // Reject refs that could inject git options or carry control characters. We never
@@ -205,15 +218,17 @@ async function changedFiles(cwd: string, fromSha: string, toSha: string | null):
   return files
 }
 
-// Read a file's content at a given commit. Returns null when there is no text to read there: no
-// such file, a submodule, or a file over git()'s size limit. A file that is there and that git
-// cannot read (a partial clone that cannot reach its remote) is an error: the comparison would
-// be made without it.
-async function showFile(cwd: string, sha: string, path: string): Promise<string | null> {
+const TOO_LARGE = Symbol('too large')
+
+// Read a file's content at a given commit. Returns null when there is no text to read there (no
+// such file, a submodule), and TOO_LARGE for a file over git()'s size limit. A file that is there
+// and that git cannot read (a partial clone that cannot reach its remote) is an error: the
+// comparison would be made without it.
+async function showFile(cwd: string, sha: string, path: string): Promise<string | null | typeof TOO_LARGE> {
   try {
     return await git(cwd, ['show', `${sha}:${path}`])
   } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER') return null
+    if ((error as NodeJS.ErrnoException).code === 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER') return TOO_LARGE
     const entry = await git(cwd, ['ls-tree', '--full-tree', '-z', sha, '--', path])
     if (!/^\d+ blob /.test(entry)) return null
     throw new Error(`git could not read ${path} at ${sha.slice(0, 12)}: nothing was compared.`)
@@ -257,7 +272,10 @@ interface HeadSource {
 function commitHead(cwd: string, headSha: string): HeadSource {
   return {
     changed: (mergeBase) => changedFiles(cwd, mergeBase, headSha),
-    read: (path) => showFile(cwd, headSha, path),
+    read: async (path) => {
+      const content = await showFile(cwd, headSha, path)
+      return content === TOO_LARGE ? null : content
+    },
     added: (mergeBase, path) => addedLines(cwd, mergeBase, headSha, path),
   }
 }
@@ -353,10 +371,30 @@ async function classifyByCount(
 // within the new and within the legacy findings separately. One added defect seen by two
 // engines is reported once, even when the file already held copies of it (the merge only
 // fires 1:1). Identical added copies fold into one new finding, as in a full scan.
-function foldClassified(headIssues: EquallIssue[], isNew: Set<EquallIssue>): { newIssues: EquallIssue[]; legacyIssues: EquallIssue[] } {
+//
+// `unread` names the scanners that could not fully read the base version: an occurrence of theirs
+// beyond the base count may be old. It is undated, unless its twin from a scanner that could date
+// it is at the same place: it is then new, or old, like the twin. What stays undated is folded on
+// its own, so it is never hidden behind an old finding: it is in `legacyIssues` and in `undated`.
+function foldClassified(headIssues: EquallIssue[], isNew: Set<EquallIssue>, unread: Set<string>): { newIssues: EquallIssue[]; legacyIssues: EquallIssue[]; undated: EquallIssue[] } {
+  const undated = new Set(headIssues.filter((i) => isNew.has(i) && unread.has(i.scanner)))
+  const added = new Set(headIssues.filter((i) => isNew.has(i) && !undated.has(i)))
+  if (undated.size > 0) {
+    for (const pair of equivalentPairs(headIssues.filter((i) => !isLintIgnored(i)))) {
+      const issue = pair.find((i) => undated.has(i))
+      const twin = pair.find((i) => !undated.has(i))
+      // Only the same position proves the same element: a pair is also made of two findings alone on
+      // their line, and a wrong one would hide an added defect behind an old one.
+      if (!issue || !twin || issue.line == null || issue.column == null || issue.line !== twin.line || issue.column !== twin.column) continue
+      undated.delete(issue)
+      if (added.has(twin)) added.add(issue)
+    }
+  }
+  const undatedIssues = foldOccurrences(headIssues.filter((i) => undated.has(i)))
   return {
-    newIssues: foldOccurrences(headIssues.filter((i) => isNew.has(i))),
-    legacyIssues: foldOccurrences(headIssues.filter((i) => !isNew.has(i))),
+    newIssues: foldOccurrences(headIssues.filter((i) => added.has(i))),
+    legacyIssues: [...foldOccurrences(headIssues.filter((i) => !added.has(i) && !undated.has(i))), ...undatedIssues],
+    undated: undatedIssues,
   }
 }
 
@@ -366,6 +404,11 @@ function foldClassified(headIssues: EquallIssue[], isNew: Set<EquallIssue>): { n
 // same fingerprint. Identity is the fingerprint (never the line), so a pure reformat keeps
 // the same identity and produces zero false "new".
 export async function runDiffScan(options: DiffScanOptions): Promise<DiffScanResult> {
+  return (await diffScan(options)).result
+}
+
+// The same scan with what the reports need to explain it. Internal: not exported by the package.
+export async function diffScan(options: DiffScanOptions): Promise<DatedDiff> {
   const cwd = options.cwd ?? process.cwd()
   const level = options.level ?? 'AA'
 
@@ -398,6 +441,8 @@ export async function runDiffScan(options: DiffScanOptions): Promise<DiffScanRes
   const excluded: string[] = []
   const unchecked: UncheckedFile[] = []
   const uncheckedLegacy: UncheckedFile[] = []
+  const undated = new Set<EquallIssue>()
+  const baseSide = new Set<UncheckedFile>()
   let filesScanned = 0
 
   // Compare occurrence by occurrence, then fold the classified head issues (foldClassified).
@@ -406,11 +451,11 @@ export async function runDiffScan(options: DiffScanOptions): Promise<DiffScanRes
   const deadline = options.limits === false ? Infinity : performance.now() + TIME_LIMIT_MS
   const timeLeft = () => Math.max(0, deadline - performance.now())
   const scan = (content: string, path: string) => scanBuffer(content, path, { ...scanOptions, ...(options.limits === false ? {} : { timeLimitMs: timeLeft() }) })
-  const listUnchecked = async (path: string, reason: UncheckedFile['reason']) => {
+  const notRead = async (path: string, reason: UncheckedFile['reason']): Promise<UncheckedFile[]> => {
     const type = fileTypeForPath(path)
-    for (const scanner of await getAvailableScanners()) {
-      if (scanner.fileTypes.includes(type) && !disableScanners.includes(scanner.name)) unchecked.push({ scanner: scanner.name, file_path: path, reason })
-    }
+    return (await getAvailableScanners())
+      .filter((scanner) => scanner.fileTypes.includes(type) && !disableScanners.includes(scanner.name))
+      .map((scanner) => ({ scanner: scanner.name, file_path: path, reason }))
   }
   const active = (issues: EquallIssue[]) => issues.filter((i) => !i.ignored)
   const ignoredOnly = (issues: EquallIssue[]) => issues.filter((i) => i.ignored)
@@ -432,7 +477,7 @@ export async function runDiffScan(options: DiffScanOptions): Promise<DiffScanRes
 
     const headContent = await head.read(file.path)
     if (headContent === UNREAD) {
-      await listUnchecked(file.path, 'read_error')
+      unchecked.push(...await notRead(file.path, 'read_error'))
       continue
     }
     if (headContent == null) {
@@ -441,7 +486,7 @@ export async function runDiffScan(options: DiffScanOptions): Promise<DiffScanRes
       continue
     }
     if (timeLeft() === 0) {
-      await listUnchecked(file.path, OUT_OF_TIME_REASON)
+      unchecked.push(...await notRead(file.path, OUT_OF_TIME_REASON))
       continue
     }
 
@@ -452,27 +497,27 @@ export async function runDiffScan(options: DiffScanOptions): Promise<DiffScanRes
 
     // Whole-file scope: the base version of the SAME path is the reference set.
     const baseContent = file.status === 'A' ? null : await showFile(cwd, mergeBase, file.path)
-    const baseResult = baseContent == null ? null : await scan(baseContent, file.path)
+    const baseResult = baseContent == null || baseContent === TOO_LARGE ? null : await scan(baseContent, file.path)
     const baseAll = baseResult?.issues ?? []
+    const baseUnchecked = baseContent === TOO_LARGE
+      ? await notRead(file.path, options.limits === false ? 'read_error' : OVER_LIMIT_REASON)
+      : baseResult?.unchecked ?? []
     // A base version over a size limit is existing debt; one the time ran out on says nothing.
-    const baseOverLimit = baseContent != null && fileLimitText(baseContent, fileTypeForPath(file.path)) !== null
+    const baseOverLimit = baseContent === TOO_LARGE || (baseContent != null && fileLimitText(baseContent, fileTypeForPath(file.path)) !== null)
     uncheckedLegacy.push(...(headResult.unchecked ?? []).filter((u) => (u.reason !== OVER_LIMIT_REASON || baseOverLimit)
-      && baseResult?.unchecked?.some((b) => b.scanner === u.scanner && b.reason === u.reason)))
+      && baseUnchecked.some((b) => b.scanner === u.scanner && b.reason === u.reason)))
     const baseIssues = active(baseAll)
 
-    // A base version left out by a limit has no findings to compare with: what the scanner finds
-    // at HEAD may have been there before, so it is not called new and the file is listed. A
-    // scanner that finds nothing at HEAD has nothing to compare: nothing is unknown. One that read
-    // only part of the file at HEAD can still have findings, so it is then listed for both reasons.
-    const notCompared = (baseResult?.unchecked ?? []).filter((b) =>
-      b.reason === OVER_LIMIT_REASON && headResult.issues.some((i) => i.scanner === b.scanner))
-    unchecked.push(...notCompared)
-    const comparable = (issue: EquallIssue) => !notCompared.some((u) => u.scanner === issue.scanner)
-    const onlyComparable = (isNew: Set<EquallIssue>) => new Set([...isNew].filter(comparable))
+    // What a scanner finds in the new version may have been in a base version it could not fully
+    // read, so it is not called new. One that failed for the same reason on both versions read
+    // them the same way: its findings are compared as usual.
+    const baseOnly = baseUnchecked.filter((b) => !headResult.unchecked?.some((u) => u.scanner === b.scanner && u.reason === b.reason))
+    const unread = new Set(baseOnly.map((b) => b.scanner))
 
     const { isNew, issues } = await classifyByCount(headIssues, baseIssues, () => head.added(mergeBase, file.path))
-    const classified = foldClassified(issues, onlyComparable(isNew))
+    const classified = foldClassified(issues, isNew, unread)
     legacyIssues.push(...classified.legacyIssues)
+    for (const issue of classified.undated) undated.add(issue)
     for (const issue of classified.newIssues) {
       if (issue.review_only) newReviewOnly.push(issue)
       else if (issue.wcag_criteria.length === 0 || isBeyondTarget(issue, level)) newAdvisory.push(issue)
@@ -481,13 +526,23 @@ export async function runDiffScan(options: DiffScanOptions): Promise<DiffScanRes
 
     // Ignored occurrences are classified the same way, against the base's ignored ones: a
     // comment that was already there adds nothing, a comment the change added is listed.
-    const ignoredClassified = await classifyByCount(headIgnored, ignoredOnly(baseAll), () => head.added(mergeBase, file.path))
-    newIgnored.push(...foldClassified(ignoredClassified.issues, onlyComparable(ignoredClassified.isNew)).newIssues)
+    const ignored = await classifyByCount(headIgnored, ignoredOnly(baseAll), () => head.added(mergeBase, file.path))
+    const classifiedIgnored = foldClassified(ignored.issues, ignored.isNew, unread)
+    newIgnored.push(...classifiedIgnored.newIssues)
+
+    // The file is listed for each scanner that left a finding undated. An entry already in the
+    // base version is existing debt; a limit is not a failure, so it is not in `unchecked_legacy`.
+    const undecided = new Set([...classified.undated, ...classifiedIgnored.undated].flatMap((i) => i.scanners ?? [i.scanner]))
+    for (const entry of baseOnly.filter((b) => undecided.has(b.scanner))) {
+      unchecked.push(entry)
+      baseSide.add(entry)
+      if (entry.reason !== OVER_LIMIT_REASON) uncheckedLegacy.push(entry)
+    }
     const leftOut = headResult.summary.files_analysed === 0 && headResult.unchecked?.some((u) => u.reason === OVER_LIMIT_REASON)
     if (!leftOut) filesScanned++
   }
 
-  return {
+  const result: DiffScanResult = {
     base: baseSha,
     head: headSha,
     merge_base: mergeBase,
@@ -514,6 +569,7 @@ export async function runDiffScan(options: DiffScanOptions): Promise<DiffScanRes
       unchecked_count: unchecked.length,
     },
   }
+  return { result, dating: { undated, baseSide } }
 }
 
 // `unchecked` has one entry per scanner and file: count each file once.

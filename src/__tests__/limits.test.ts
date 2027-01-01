@@ -162,7 +162,7 @@ describe('a diff scan when only the base version was over a limit', () => {
   it('says in every report that it could not tell whether they were new', async () => {
     const r = await runDiffScan({ base: 'HEAD~1', cwd: dir })
     expect(formatStepSummary(r, 'main', 'minor')).toContain('Equall could not tell whether 1 finding was new. It does not block this check.')
-    expect(formatAnnotations(r, 'minor').join('\n')).toContain('axe-core found issues in this file, but Equall could not tell whether they were new (limit_reached).')
+    expect(formatAnnotations(r, 'minor').join('\n')).toContain('axe-core found issues in this file, but Equall could not tell whether they were new (limit_reached in the base version).')
   })
 
   it('is not listed when the new version has no finding', async () => {

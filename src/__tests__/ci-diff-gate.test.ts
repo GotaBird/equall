@@ -138,8 +138,28 @@ describe('what the reports say about findings that do not block and files not fu
     const r = result({ legacy_issues: undated(1), unchecked: [entry('a.html', 'limit_reached'), entry('big.html', 'limit_reached')] })
     expect(formatAnnotations(r, 'minor')).toEqual([
       '::warning file=a.html,title=Equall · File not fully checked::axe-core could not fully analyse this file (limit_reached). A passing check may still miss new findings here.',
-      '::warning file=big.html,title=Equall · File not fully checked::axe-core found issues in this file, but Equall could not tell whether they were new (limit_reached). These findings do not block this check.',
+      '::warning file=big.html,title=Equall · File not fully checked::axe-core found issues in this file, but Equall could not tell whether they were new (limit_reached in the base version). These findings do not block this check: image-alt (line 12).',
     ])
+  })
+
+  it('annotate each scanner with its own findings, and a finding without a line by its rule', () => {
+    const lint = (over: Partial<EquallIssue>) => issue({ file_path: 'big.html', scanner: 'eslint-jsx-a11y', scanner_rule_id: 'jsx-a11y/alt-text', ...over })
+    const r = result({
+      legacy_issues: [issue({ file_path: 'big.html' }), lint({ line: 3 }), lint({ scanner_rule_id: 'jsx-a11y/no-autofocus', line: null, column: null })],
+      unchecked: [entry('big.html', 'limit_reached'), entry('big.html', 'limit_reached', 'eslint-jsx-a11y')],
+    })
+    const text = (scanner: string, list: string) =>
+      `::warning file=big.html,title=Equall · File not fully checked::${scanner} found issues in this file, but Equall could not tell whether they were new (limit_reached in the base version). These findings do not block this check: ${list}.`
+    expect(formatAnnotations(r, 'minor')).toEqual([
+      text('axe-core', 'image-alt (line 12)'),
+      text('eslint-jsx-a11y', 'jsx-a11y/alt-text (line 3), jsx-a11y/no-autofocus'),
+    ])
+  })
+
+  it('show the control characters of a file name under "Could be new" as text', () => {
+    const name = 'a\u001b[31m\n::error::x.html'
+    const r = result({ legacy_issues: [issue({ file_path: name })], unchecked: [entry(name, 'limit_reached')] })
+    expect(terminal(r)).toContain('\n  Could be new:\n  ? critical  a\\u001b[31m\\n::error::x.html:12  image-alt  WCAG 1.1.1\n      Images must have alternative text\n')
   })
 
   it('say nothing when there is nothing to say', () => {
